@@ -1,0 +1,20 @@
+# --- Secrets / credentials ---
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+secrets/
+.collab/secrets*
+
+# --- Python ---
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# --- Node / misc ---
+node_modules/
+.DS_Store
+Thumbs.db
