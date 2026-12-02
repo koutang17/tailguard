@@ -68,6 +68,7 @@ class SourceMeta(BaseModel):
     mode: Literal["live", "fixture"]
     fetched_at_utc: datetime
     stale: bool = False
+    snapshot_age_s: float = Field(default=0.0, ge=0.0)
     attribution: Literal["Data by Coingecko API"] = "Data by Coingecko API"
 
 class TokenRef(BaseModel):
@@ -166,6 +167,12 @@ class EquityPoint(BaseModel):
     guard_state: Literal["ACTIVE", "COOLDOWN", "BANKRUPT"]
     guard_position_usd: Decimal
     baseline_position_usd: Decimal
+    guard_planned_position_usd: Decimal
+    baseline_planned_position_usd: Decimal
+    excess_daily_return: float
+    excess_total_return: float
+    baseline_depth_usd: Decimal | None
+    baseline_at_or_above_depth_threshold: bool
     signal_asof_day: date | None
     train_start_day: date | None
     train_end_day: date | None
@@ -181,14 +188,26 @@ class StrategyMetrics(BaseModel):
 class BacktestMetrics(BaseModel):
     baseline: StrategyMetrics
     guard: StrategyMetrics
+    excess_return: float
+
+class BaselineDepthCheck(BaseModel):
+    executed_notional_usd: Decimal = Field(ge=0)
+    available_depth_usd: Decimal = Field(ge=0)
+    threshold_met: bool
 
 class FoldSummary(BaseModel):
     fold_id: int
-    train_start: date             # 本折首个 OOS 日信号的训练窗起点
-    train_end: date               # 本折首个 OOS 日信号的训练窗终点
+    train_start: date | None      # 本折首个 OOS 日所用训练窗的起点
+    train_end: date | None        # 首日无训练窗时两项均为 null
     test_start: date
     test_end: date
     n_test_days: int
+    baseline_close_equity_usd: Decimal
+    guard_close_equity_usd: Decimal
+    baseline_return: float
+    guard_return: float
+    excess_return: float
+    baseline_depth_check: BaselineDepthCheck
 
 class BacktestCounts(BaseModel):
     baseline_executed: int
@@ -203,6 +222,7 @@ class BacktestResult(BaseModel):
     metrics: BacktestMetrics
     folds: list[FoldSummary]
     counts: BacktestCounts
+    baseline_depth_check: BaselineDepthCheck
     assumptions: CostAssumptions
     warnings: list[str]
     source: SourceMeta
@@ -216,7 +236,7 @@ class ErrorResponse(BaseModel):
     error: ErrorDetail
 ```
 
-不变量：`recommended_usd=min(proposed_usd,safe_max_usd)`；非 `OK` 时安全上限和建议均为 0；`selected_mint` 精确匹配 pool 一侧；K 线须 `low ≤ min(open,close) ≤ max(open,close) ≤ high`。`source.fetched_at_utc` 是本系统取得上游响应的 UTC 时间，不冒充交易所成交时间。
+不变量：`recommended_usd=min(proposed_usd,safe_max_usd)`；非 `OK` 时安全上限和建议均为 0；`selected_mint` 精确匹配 pool 一侧；K 线须 `low ≤ min(open,close) ≤ max(open,close) ≤ high`。`source.fetched_at_utc` 是本系统取得上游响应的 UTC 时间，不冒充交易所成交时间。`source.snapshot_age_s` 为评估时相对该时间的非负秒数，默认 0.0。
 
 风险零仓位状态判定顺序固定为：`STALE_DATA` → `NO_LIQUIDITY` → `NO_VOLUME` → `INSUFFICIENT_HISTORY` → `ZERO_VARIANCE` → `NON_POSITIVE_EDGE` → `OK`。有旧快照但已超 120 秒时可返回 200 `STALE_DATA` + 0；无快照且上游不可用则返回 503。
 
@@ -243,21 +263,25 @@ class ErrorResponse(BaseModel):
 
 仅对用户当前选中的**单个 pool** 做日频模拟；`train_bars`、`test_bars`、成本参数在运行前固定，不按全期收益调参。UTC 日 d 有效 K 为 `(O_d,H_d,L_d,C_d,V_d)`，其中 `O,C>0`、`V>0`，日内收益 `r_d=C_d/O_d−1`。缺 K、零量或无效价的日子不可交易，权益保持现金并计数；不能以前收盘价填补成可交易日。若 t 日缺 K，则 t 收盘不能生成 t+1 的信号。
 
-**信号**：在 t 日 K 完成后，仅用截至 t 的最近 `train_bars` 根有效日 K 的 `r_i` 估 `μ_t,σ²_t`；样本首尾跨度不得超过 `ceil(1.5×train_bars)` 个日历日。用已知 `V_t` 得 `D_t=0.10V_t`，以当时自身权益按 §3.2 同样的 Kelly 公式和硬护栏求 `q_t^guard`：回测以 `train_bars` 代替计算器固定的 60，以 `V_t` 代替 `V24`。历史不足、零量、零深度、负净期望或冷却期则 `q_t^guard=0`。每个信号标 `signal_asof_day=t`、`train_end_day=t`，绝不使用 t+1 的价格、量、当前池子 R 或未来排名。
+**信号**：在 t 日 K 完成后，仅用截至 t 的最近 `train_bars` 根有效日 K 的 `r_i` 估 `μ_t,σ²_t`；样本首尾跨度不得超过 `ceil(1.5×train_bars)` 个日历日。用已知 `V_t` 得 `D_t=0.10V_t`，以当时自身权益按 §3.2 同样的 Kelly 公式和硬护栏求 `q_t^guard`：回测以 `train_bars` 代替计算器固定的 60，以 `V_t` 代替 `V24`。历史不足、零量、零深度、负净期望或冷却期则 `q_t^guard=0`。有基准计划或 Guard 有效训练窗时，标 `signal_asof_day=t`；只有实际用于估计的训练窗才填写 `train_start_day` 和 `train_end_day=t`。信号只读取 t 日及以前的行情。
 
-**执行**：t 收盘后预定 t+1 开盘买入，且预先设定 t+1 收盘卖出；是否入场只由 t 收盘已知信息决定。仅 t+1 日 K 完整有效时模拟成交。拟满仓基准 `q_t^base=E_t^base`，Guard 使用动态 `q_t^guard`，两者使用同一 `D_t`、费率/点差及成本函数。分别更新：
+**执行**：t 收盘后预定 t+1 开盘买入、同日收盘卖出。先封存两组计划名义额，再读取执行日 OHLCV。逐点用 `baseline_planned_position_usd` 和 `guard_planned_position_usd` 保存封存计划，包括执行日不可交易的情况。执行日 K 完整有效时才模拟成交，`baseline_position_usd` 和 `guard_position_usd` 为实际成交名义额，未成交记 0。拟满仓基准 `q_t^base=E_t^base`，Guard 使用动态 `q_t^guard`，两者使用同一 `D_t`、费率、点差及成本函数。权益分别更新为
 
 `E_(t+1)=max(0, E_t+q_t×[C_(t+1)/O_(t+1)−1−c(q_t,D_t)])`。
 
 若 `D_t≤0`，两者都不成交、权益不变；权益归零后永久 `BANKRUPT`、仓位 0。基准 `q_t^base>0.20D_t` 时仍按公式计算**外推压力情景**，但计 `baseline_extrapolated` 并在图表标明“超出冲击模型可信区，不能解释为真实成交价格”。两条策略的回测成本必须同口径。其一日开盘买、收盘卖的假设会漏掉隔夜持仓风险，也须写在界面。
 
-`[start_date,end_date)` 是 OOS 日期范围，provider 还须向前读取足够的训练 K；`end_date` 不得晚于当前 UTC 日期。顺序评估的样本外**日历日**每 `test_bars`（默认 20）日组成一折，最后不足一折可保留；每个决策点向前滚动训练。前一折**已经发生**的行情可进入后一折训练。不得随机切分，不得用全期统计标准化特征。至少要有 `train_bars` 根先行有效 K、`test_bars` 个 OOS 日历日和 2 个有效 OOS K，否则 422 `INSUFFICIENT_HISTORY`。逐折返回首个测试日之前的训练窗 `train_start/train_end` 与 `test_start/test_end`，逐点返回 `signal_asof_day/train_start_day/train_end_day`，使未来函数可机测。
+`[start_date,end_date)` 是 OOS 日期范围，provider 还须向前读取足够的训练 K；`end_date` 不得晚于当前 UTC 日期。按 Solana 的 **24/7 UTC 日历**顺序切折，每 `test_bars`（默认 20）个日历日一折，缺 K 日照计，保留不足一折的尾段。每个决策点向前滚动训练，前一折已经发生的行情可进入后一折训练。不得随机切分或用全期统计标准化。至少要有 `train_bars` 根先行有效 K、`test_bars` 个 OOS 日历日和 2 根有效 OOS K，否则返回 422 `INSUFFICIENT_HISTORY`。每折的 `test_start/test_end` 含首尾，`train_start/train_end` 取该折首个测试日所用的 Guard 训练窗。首个测试日无有效训练窗时，两项均为 `null`，包括首折的这种情况。
+
+**基准深度核验**。实际基准成交日记录 `baseline_depth_usd=D_t` 和 `baseline_at_or_above_depth_threshold=(q_t^base≥0.20D_t)`，未成交日分别为 `null` 和 `false`。折内及全期 `baseline_depth_check` 分别汇总实成交名义额 `executed_notional_usd=Σq_t^base` 和对应深度 `available_depth_usd=ΣD_t`。`threshold_met` 在 `ΣD_t>0` 且 `Σq_t^base≥0.20ΣD_t` 时为真，等于阈值也达标。外推计数仍只累计实成交且严格 `q_t^base>0.20D_t` 的日期。
 
 ### 3.4 HWM 止损状态机与指标
 
 Guard 有 `H_global`（全期回撤报告，永不重置）和 `H_risk`（触发暂停，可重置）。初始 `E_0=H_global=H_risk=initial_capital`，状态 `ACTIVE`。每个 OOS 日收盘先更新两水位为 `max(H,E)`，再算 `dd_risk=1−E/H_risk`。若 `ACTIVE` 且 `dd_risk≥0.15`，该日已发生亏损**不能倒改**；从下一 UTC 日起连续 5 个日历日 `COOLDOWN`、`q=0`。第 5 个冷却日收盘后重置 `H_risk=E`，下一日恢复 `ACTIVE`；`H_global` 不变。缺 K 日仍计入冷却日，但不生成新信号。若 `E=0`，永久 `BANKRUPT`；水位为 0 时不得做除法。基准无 HWM。
 
 每日 OOS 权益序列包括无交易/冷却日。组合日收益 `g_d=E_d/E_(d−1)−1`；若上一日 E 已为 0，则后续 `g_d=0`。`Sharpe=√365×mean(g)/sample_std(g)`，无风险利率取 0；OOS 日少于 2 或标准差 `≤10⁻¹²` 时 Sharpe 为 JSON `null`，UI 显示“不可定义”。`max_drawdown=max_d[1−E_d/H_global,d]`，`H_global,d=max_{j≤d}E_j`。另报期末净值、总收益、交易/缺 K/零量/冷却日数及基准外推次数。所有中间量校验有限性；输入非有限/越界返回 422，上游无效值返回明确错误或零建议，任何输出不得包含 `NaN/Infinity`。
+
+**超额收益**按 Guard 收益率减 Baseline 收益率。逐日 `excess_daily_return=g_guard,d−g_baseline,d`，逐点累计 `excess_total_return=(E_guard,d−E_baseline,d)/E_0`。逐折返回两组折末权益和 `baseline_return/guard_return`，每组折收益为折末权益除以该组折前权益再减 1，折前权益为 0 时该组折收益记 0。折级 `excess_return` 为这两组折收益之差，全期 `metrics.excess_return=(E_guard,end−E_baseline,end)/E_0`。`guard_state` 记录该日执行状态，回撤触发日仍为 `ACTIVE`，Guard 收盘归零当天及以后为 `BANKRUPT`。
 
 ## 4. API & Dashboard Contract
 
@@ -276,7 +300,17 @@ Guard 有 `H_global`（全期回撤报告，永不重置）和 `H_risk`（触发
 
 下游 `ErrorDetail.code` 固定枚举：`VALIDATION_ERROR`、`POOL_NOT_FOUND`、`MINT_MISMATCH`、`INSUFFICIENT_HISTORY`（422）；`UPSTREAM_NOT_CONFIGURED`、`UPSTREAM_AUTH`、`UPSTREAM_PLAN`、`UPSTREAM_RATE_LIMIT`、`UPSTREAM_UNAVAILABLE`、`UPSTREAM_BAD_DATA`（503）。上游 429 尽可能回传 `retry_after_s`；401/403 不回传 key。pool 和 mint 路径先校验 Solana base58 地址语法，再拼接固定 CoinGecko 根地址，防止任意 URL 注入。
 
-`BacktestResult.metrics` 固定包含 `baseline` 和 `guard` 两组对象，每组字段为 `final_equity_usd`（十进制字符串）、`total_return`（有限 number）、`sharpe`（number/null）、`max_drawdown`（0–1 number）；`counts` 固定包含 `baseline_executed`、`guard_executed`、`no_candle_days`、`zero_volume_days`、`cooldown_days`、`baseline_extrapolated` 六个非负整数。`folds[]` 每项含 `fold_id`、`train_start`、`train_end`、`test_start`、`test_end`、`n_test_days`，每个 `EquityPoint.fold_id` 对应其中一折。`assumptions` 必含 `model_version="depth_proxy_v1"`、`depth_fraction=0.10`、`max_depth_fraction=0.02`、`max_volume_fraction=0.01`、`fractional_kelly=0.25`、`portfolio_cap=0.10`、`hwm_trigger=0.15`、`cooldown_days=5`、`fee_bps`、`spread_bps` 及 fee/spread 来源。风险响应同样返回其所用的这些键。
+`source.snapshot_age_s` 按 §2.3 返回有限、非负的 JSON number。
+
+`BacktestResult` 按 §2.3 返回 `points`、`metrics`、`folds`、`counts`、`baseline_depth_check`、`assumptions`、`warnings` 和 `source`。其中
+
+- `points[]` 带计划仓位、实际成交名义额、逐日及累计超额、单日基准深度和 20% 阈值布尔值；每个 `fold_id` 对应 `folds[]` 中的一折。
+- `metrics` 包含 `baseline` 和 `guard` 两组指标对象，每组有 `final_equity_usd`（十进制字符串）、`total_return`（有限 number）、`sharpe`（number/null）和 `max_drawdown`（0–1 number）；另含全期 `excess_return`。
+- `folds[]` 包含折号、可空的训练起止日期、测试起止日期、测试日数、两组折末权益、两组折收益、折超额和折内 `baseline_depth_check`。
+- 全期及每折的 `baseline_depth_check` 均返回 `executed_notional_usd`、`available_depth_usd` 两个非负十进制字符串及 `threshold_met` 布尔值，按 §3.3 在实成交日汇总。逐日阈值及聚合阈值包含等号，`baseline_extrapolated` 保持严格大于阈值的成交日计数。
+- `counts` 包含 `baseline_executed`、`guard_executed`、`no_candle_days`、`zero_volume_days`、`cooldown_days` 和 `baseline_extrapolated` 六个非负整数。无可用 K 线，包括缺失、冲突重复和有限但无效的 K 线，计 `no_candle_days`；价格有效且成交量为零的 K 线计 `zero_volume_days`。两项互斥，均可与冷却日计数重叠。
+
+`assumptions` 必含 `model_version="depth_proxy_v1"`、`depth_fraction=0.10`、`max_depth_fraction=0.02`、`max_volume_fraction=0.01`、`fractional_kelly=0.25`、`portfolio_cap=0.10`、`hwm_trigger=0.15`、`cooldown_days=5`、`fee_bps`、`spread_bps` 及 fee/spread 来源。风险响应同样返回其所用的这些键。
 
 示例风险请求（占位地址不是可查询资产）：
 

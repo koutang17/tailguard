@@ -47,7 +47,7 @@ def _check_decimal_expansion(value: Decimal) -> None:
         raise OverflowError("Decimal exponent exceeds the supported expansion range.")
 
 
-def _exact(value: Decimal | Fraction) -> Fraction:
+def exact_fraction(value: Decimal | Fraction) -> Fraction:
     if isinstance(value, Fraction):
         return value
     _check_decimal_expansion(value)
@@ -63,7 +63,7 @@ def _scale_exact(value: Decimal, factor: Decimal) -> Decimal:
         return value * factor
 
 
-def _display_decimal(value: Fraction, *, round_down: bool = False) -> Decimal:
+def fraction_to_decimal(value: Fraction, *, round_down: bool = False) -> Decimal:
     with localcontext(_DISPLAY_CONTEXT) as context:
         if round_down:
             context.rounding = ROUND_FLOOR
@@ -73,24 +73,36 @@ def _display_decimal(value: Fraction, *, round_down: bool = False) -> Decimal:
 
 
 def _fixed_cost_rate(fee_bps: Decimal, spread_bps: Decimal) -> Fraction:
-    return (2 * _exact(fee_bps) + _exact(spread_bps)) / int(_BPS)
+    return (2 * exact_fraction(fee_bps) + exact_fraction(spread_bps)) / int(_BPS)
 
 
 def _round_trip_cost_exact(
     order_usd: Decimal, depth_usd: Decimal, fee_bps: Decimal, spread_bps: Decimal
 ) -> Fraction:
-    return 2 * _exact(order_usd) / _exact(depth_usd) + _fixed_cost_rate(fee_bps, spread_bps)
+    return 2 * exact_fraction(order_usd) / exact_fraction(depth_usd) + _fixed_cost_rate(fee_bps, spread_bps)
+
+
+def round_trip_cost_fraction(
+    order_usd: Decimal, depth_usd: Decimal, fee_bps: Decimal, spread_bps: Decimal
+) -> Fraction:
+    """Return the exact simulated round trip cost per unit of order notional."""
+    if not all(x.is_finite() for x in (order_usd, depth_usd, fee_bps, spread_bps)):
+        raise ValueError("Cost inputs must be finite.")
+    if order_usd < 0 or depth_usd <= 0 or fee_bps < 0 or spread_bps < 0:
+        raise ValueError("Cost inputs require positive depth and nonnegative order, fee, and spread.")
+    return _round_trip_cost_exact(order_usd, depth_usd, fee_bps, spread_bps)
 
 
 def round_trip_cost_rate(
     order_usd: Decimal, depth_usd: Decimal, fee_bps: Decimal, spread_bps: Decimal
 ) -> Decimal:
-    """Return the simulated round trip cost as a fraction of the order notional."""
-    if not all(x.is_finite() for x in (order_usd, depth_usd, fee_bps, spread_bps)):
-        raise ValueError("Cost inputs must be finite.")
-    if order_usd < 0 or depth_usd <= 0 or fee_bps < 0 or spread_bps < 0:
-        raise ValueError("Cost inputs require positive depth and nonnegative order, fee, and spread.")
-    return _display_decimal(_round_trip_cost_exact(order_usd, depth_usd, fee_bps, spread_bps))
+    """Return the simulated round trip cost as a Decimal rate."""
+    return fraction_to_decimal(round_trip_cost_fraction(order_usd, depth_usd, fee_bps, spread_bps))
+
+
+def liquidity_depth_usd(liquidity_usd: Decimal) -> Decimal:
+    """Scale the observed pool reserve or prior-day volume to its depth proxy."""
+    return _scale_exact(liquidity_usd, _DEPTH_FRACTION)
 
 
 def _hard_limits(
@@ -142,19 +154,19 @@ def _solve_fractional_kelly(
         raise ValueError("Kelly sizing inputs other than mean return must be nonnegative.")
 
     limits = _hard_limits(equity, depth, volume)
-    variance = _exact(sample_variance)
-    edge = _exact(mean_return) - _fixed_cost_rate(fee_bps, spread_bps)
+    variance = exact_fraction(sample_variance)
+    edge = exact_fraction(mean_return) - _fixed_cost_rate(fee_bps, spread_bps)
     if equity == 0 or depth == 0 or volume == 0 or variance <= _EXACT_VARIANCE_FLOOR or edge <= 0:
         return _ZERO, limits, []
 
-    equity_exact, depth_exact = _exact(equity), _exact(depth)
+    equity_exact, depth_exact = exact_fraction(equity), exact_fraction(depth)
     # For positive q under the portfolio cap, q/E <= F(q) is equivalent to
     # q*(variance/E + 2*rho/D) <= rho*(mean - fixed costs).
     slope = variance * depth_exact + 2 * _EXACT_KELLY_FRACTION * equity_exact
     intercept = _EXACT_KELLY_FRACTION * edge * equity_exact * depth_exact
     kelly_limit = intercept / slope
 
-    caps = {name: _exact(getattr(limits, name)) for name in ("equity", "portfolio", "depth", "volume")}
+    caps = {name: exact_fraction(getattr(limits, name)) for name in ("equity", "portfolio", "depth", "volume")}
     lower = 0
     upper = int(min(caps.values()) * _CENTS_PER_DOLLAR) + 1
     if upper > 1 << _BISECTION_STEPS:
@@ -172,7 +184,7 @@ def _solve_fractional_kelly(
     caps["kelly"] = kelly_limit
     smallest_cap = min(caps.values())
     binding = [name for name, cap in caps.items() if cap == smallest_cap]
-    limits.kelly = _display_decimal(kelly_limit, round_down=True)
+    limits.kelly = fraction_to_decimal(kelly_limit, round_down=True)
     return _scale_exact(Decimal(lower), _CENT), limits, binding
 
 
@@ -193,10 +205,7 @@ def _sample_statistics(
         day = candle.day_utc
         if type(day) is not date or day >= as_of_day:
             continue
-        prices = (candle.low_usd, candle.open_usd, candle.close_usd, candle.high_usd)
-        if not all(isinstance(p, Decimal) and p.is_finite() and p > 0 for p in prices):
-            continue
-        if not prices[0] <= min(prices[1:3]) <= max(prices[1:3]) <= prices[3]:
+        if not candle_has_valid_prices(candle):
             continue
         if _finite_positive(candle.volume_usd) is None:
             continue
@@ -207,19 +216,36 @@ def _sample_statistics(
     days = sorted(by_day.keys() - conflicts, reverse=True)[:_HISTORY_COUNT]
     if len(days) < _HISTORY_COUNT or (days[0] - days[-1]).days > _HISTORY_SPAN_DAYS:
         return None
-    returns = [_candle_return(by_day[day]) for day in days]
+    return sample_return_statistics(candle_return(by_day[day]) for day in days)
+
+
+def candle_has_valid_prices(candle: Candle) -> bool:
+    """Check finite positive OHLC prices and their high/low bounds."""
+    low, opened, closed, high = candle.low_usd, candle.open_usd, candle.close_usd, candle.high_usd
+    return (
+        all(isinstance(value, Decimal) and value.is_finite() and value > 0 for value in (low, opened, closed, high))
+        and low <= min(opened, closed) <= max(opened, closed) <= high
+    )
+
+
+def sample_return_statistics(values: Iterable[Fraction]) -> tuple[Fraction, Fraction]:
+    """Compute the exact sample mean and unbiased variance for at least two returns."""
+    returns = list(values)
+    if len(returns) < 2:
+        raise ValueError("At least two returns are required for sample statistics.")
     mean = sum(returns, Fraction()) / len(returns)
     variance = sum(((value - mean) ** 2 for value in returns), Fraction()) / (len(returns) - 1)
     return mean, variance
 
 
-def _candle_return(candle: Candle) -> Fraction:
+def candle_return(candle: Candle) -> Fraction:
+    """Return close/open - 1 for a validated candle."""
     opening, closing = candle.open_usd.as_tuple(), candle.close_usd.as_tuple()
     # Cancel the common decimal power before expanding either price to integers.
     common_exponent = min(opening.exponent, closing.exponent)
     numerator = Decimal((closing.sign, closing.digits, closing.exponent - common_exponent))
     denominator = Decimal((opening.sign, opening.digits, opening.exponent - common_exponent))
-    return _exact(numerator) / _exact(denominator) - 1
+    return exact_fraction(numerator) / exact_fraction(denominator) - 1
 
 
 def _cost_assumptions(request: RiskRequest, pool_fee_bps: Decimal | None) -> CostAssumptions:
@@ -303,7 +329,7 @@ def _quote(
     # liquidity, volume, or fee inputs at the requested evaluation time.
     reserve = _finite_positive(snapshot.reserve_usd) if not future_snapshot else None
     volume = _finite_positive(snapshot.volume_24h_usd) if not future_snapshot else None
-    depth = _scale_exact(reserve, _DEPTH_FRACTION) if reserve is not None else None
+    depth = liquidity_depth_usd(reserve) if reserve is not None else None
     if depth == 0:
         depth = None
     reported_fee = snapshot.fee_bps if not future_snapshot and snapshot.fee_source == "pool" else None
@@ -315,7 +341,7 @@ def _quote(
             if "OUTSIDE_IMPACT_DOMAIN" not in flags:
                 flags.append("OUTSIDE_IMPACT_DOMAIN")
         else:
-            impact = _display_decimal(int(_BPS) * _exact(request.proposed_usd) / _exact(depth))
+            impact = fraction_to_decimal(int(_BPS) * exact_fraction(request.proposed_usd) / exact_fraction(depth))
 
     equity = request.capital_usd
     limits = _hard_limits(equity, depth, volume)

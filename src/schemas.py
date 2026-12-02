@@ -274,6 +274,12 @@ class EquityPoint(BaseModel):
     guard_state: Literal["ACTIVE", "COOLDOWN", "BANKRUPT"]
     guard_position_usd: DecimalStr
     baseline_position_usd: DecimalStr
+    guard_planned_position_usd: DecimalStr
+    baseline_planned_position_usd: DecimalStr
+    excess_daily_return: FiniteFloat
+    excess_total_return: FiniteFloat
+    baseline_depth_usd: DecimalStr | None
+    baseline_at_or_above_depth_threshold: bool
     signal_asof_day: date | None
     train_start_day: date | None
     train_end_day: date | None
@@ -295,17 +301,32 @@ class BacktestMetrics(BaseModel):
 
     baseline: StrategyMetrics
     guard: StrategyMetrics
+    excess_return: FiniteFloat
+
+
+class BaselineDepthCheck(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    executed_notional_usd: DecimalStr = Field(ge=0)
+    available_depth_usd: DecimalStr = Field(ge=0)
+    threshold_met: bool
 
 
 class FoldSummary(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     fold_id: int
-    train_start: date
-    train_end: date
+    train_start: date | None
+    train_end: date | None
     test_start: date
     test_end: date
     n_test_days: int
+    baseline_close_equity_usd: DecimalStr
+    guard_close_equity_usd: DecimalStr
+    baseline_return: FiniteFloat
+    guard_return: FiniteFloat
+    excess_return: FiniteFloat
+    baseline_depth_check: BaselineDepthCheck
 
 
 class BacktestCounts(BaseModel):
@@ -326,6 +347,7 @@ class BacktestResult(BaseModel):
     metrics: BacktestMetrics
     folds: list[FoldSummary]
     counts: BacktestCounts
+    baseline_depth_check: BaselineDepthCheck
     assumptions: CostAssumptions
     warnings: list[str]
     source: SourceMeta
