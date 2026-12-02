@@ -227,8 +227,15 @@ class BacktestResult(BaseModel):
     warnings: list[str]
     source: SourceMeta
 
+ErrorCode = Literal[
+    "VALIDATION_ERROR", "POOL_NOT_FOUND", "MINT_MISMATCH", "INSUFFICIENT_HISTORY",
+    "UPSTREAM_NOT_CONFIGURED", "UPSTREAM_AUTH", "UPSTREAM_PLAN",
+    "UPSTREAM_RATE_LIMIT", "UPSTREAM_UNAVAILABLE", "UPSTREAM_BAD_DATA",
+    "INTERNAL_ERROR",
+]
+
 class ErrorDetail(BaseModel):
-    code: str
+    code: ErrorCode
     message: str
     retry_after_s: int | None = None
 
@@ -287,18 +294,19 @@ Guard 有 `H_global`（全期回撤报告，永不重置）和 `H_risk`（触发
 
 ### 4.1 FastAPI 路由
 
-全部 API 返回 `application/json`。金额为十进制字符串，UTC 时间为 ISO 8601 `Z`，指标为有限 JSON number 或 `null`。错误统一 `{ "error": { "code": "...", "message": "...", "retry_after_s": null } }`，不得返回上游请求头或密钥。FastAPI 自动 `/docs` 不算产品模块。
+LT-07 验收下表五个 `/api/*` 路由，以及 FastAPI 提供的 `/openapi.json` 和 `/docs`。`GET /` 的三页签页面在 LT-08 验收，见 §4.2。
+
+业务 API 返回 `application/json`。金额为十进制字符串，UTC 时间为 ISO 8601 `Z`，指标为有限 JSON number 或 `null`。错误统一 `{ "error": { "code": "...", "message": "...", "retry_after_s": null } }`，其中 `retry_after_s` 为整数或 `null`，不得返回上游请求头或密钥。
 
 | 路由 | 入参 | 200 返回结构 | 错误 |
 | --- | --- | --- | --- |
-| `GET /` | 无 | 单页 HTML；三个页签和固定署名。 | 500 静态资源错误 |
 | `GET /api/health` | 无 | `{status:"ok"或"degraded", mode:"live"或"fixture", key_configured:bool, provider_reachable:null或bool}`；不触发上游请求。 | 无 |
 | `GET /api/pools` | `view=top\|new\|search\|mint`；search 时 `query` 必填 2–80 字符；mint 时 `mint` 必填；`page=1..10` | `{items:PoolSnapshot[],page:int,view:string,skipped_invalid_rows:int,source:SourceMeta}`；mint 视图计算跨池价格差。top/new/search 默认 selected mint 为 base，用户可在详情中改选；不能把 symbol 当唯一地址。 | 422 参数；404 mint 无池；503 上游 |
 | `GET /api/pools/{pool_address}` | path pool；query `selected_mint` 必填 | `{pool:PoolSnapshot,source:SourceMeta}`；确认 mint 与 base/quote 地址精确匹配。 | 422 mint 不匹配；404 pool；503 上游 |
 | `POST /api/risk/quote` | `RiskRequest`，`proposed_usd≤capital_usd` | `RiskResult`；零储备、零方差、负期望、过期快照等为 200 + 明确 status + 零仓位；`hard_limits_usd` 五项，所有假设带版本。 | 422 参数；404 pool；503 key/限频/上游且无快照 |
 | `POST /api/backtests/walk-forward` | `BacktestRequest`，`end_date>start_date`、`end_date≤当前 UTC 日期` 且跨度≤730 日 | `BacktestResult`；至少 `train_bars` 根先行有效 K、`test_bars` 个 OOS 日历日和 2 根有效 OOS K。 | 422 参数/历史不足；404 pool；503 上游 |
 
-下游 `ErrorDetail.code` 固定枚举：`VALIDATION_ERROR`、`POOL_NOT_FOUND`、`MINT_MISMATCH`、`INSUFFICIENT_HISTORY`（422）；`UPSTREAM_NOT_CONFIGURED`、`UPSTREAM_AUTH`、`UPSTREAM_PLAN`、`UPSTREAM_RATE_LIMIT`、`UPSTREAM_UNAVAILABLE`、`UPSTREAM_BAD_DATA`（503）。上游 429 尽可能回传 `retry_after_s`；401/403 不回传 key。pool 和 mint 路径先校验 Solana base58 地址语法，再拼接固定 CoinGecko 根地址，防止任意 URL 注入。
+下游 `ErrorDetail.code` 按 §2.3 的固定枚举返回。`VALIDATION_ERROR`、`MINT_MISMATCH`、`INSUFFICIENT_HISTORY` 对应 HTTP 422，`POOL_NOT_FOUND` 对应 HTTP 404，`UPSTREAM_NOT_CONFIGURED`、`UPSTREAM_AUTH`、`UPSTREAM_PLAN`、`UPSTREAM_RATE_LIMIT`、`UPSTREAM_UNAVAILABLE`、`UPSTREAM_BAD_DATA` 对应 HTTP 503。未捕获的服务端异常返回 HTTP 500 和 `INTERNAL_ERROR`，沿用原错误信封，使用固定安全消息，`retry_after_s` 为 `null`。上游 429 尽可能回传 `retry_after_s`。上游 401/403 的响应不回传 key。pool 和 mint 路径先校验 Solana base58 地址语法，再拼接固定 CoinGecko 根地址。
 
 `source.snapshot_age_s` 按 §2.3 返回有限、非负的 JSON number。
 
@@ -325,6 +333,8 @@ Guard 有 `H_global`（全期回撤报告，永不重置）和 `H_risk`（触发
 ```
 
 ### 4.2 单页交互
+
+LT-08 的 `GET /` 返回单页 HTML，包含三个页签和 §1 规定的固定署名。
 
 - 原生 HTML/CSS/JS 加 SVG 或本地静态图表库即可，无 Node/重型构建链。浏览器只调用本站 `/api/*`，绝不直连 CoinGecko。客户端做基本输入校验，服务端独立重复校验。
 - 扫描选中 pool 后将 `pool_address + selected_mint` 传给计算器/回测；同 symbol 不同 mint 必须显示完整地址供选择。可直接粘贴 mint 查池子，但不能把 tokenized-stock 名称匹配写成官方认证。
