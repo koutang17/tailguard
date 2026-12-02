@@ -1,0 +1,20 @@
+{
+  "data": [
+    {
+      "id": "solana",
+      "type": "network",
+      "attributes": {
+        "name": "Solana",
+        "coingecko_asset_platform_id": "solana"
+      }
+    },
+    {
+      "id": "eth",
+      "type": "network",
+      "attributes": {
+        "name": "Ethereum",
+        "coingecko_asset_platform_id": "ethereum"
+      }
+    }
+  ]
+}

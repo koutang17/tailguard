@@ -1,0 +1,577 @@
+{
+  "data": [
+    {
+      "id": "solana_9p4kU1QVUP11KCxwtwNhwfo9dTYyrK8BtCYM8mW8RXiD",
+      "type": "pool",
+      "attributes": {
+        "address": "9p4kU1QVUP11KCxwtwNhwfo9dTYyrK8BtCYM8mW8RXiD",
+        "name": "SOL / USDC",
+        "pool_created_at": "2024-03-01T00:00:00Z",
+        "base_token_price_usd": "186.40",
+        "quote_token_price_usd": "1.0000",
+        "pool_fee_percentage": "0.05",
+        "reserve_in_usd": "28500000.00",
+        "market_cap_usd": null,
+        "volume_usd": {
+          "m5": "0",
+          "h1": "0",
+          "h6": "0",
+          "h24": "64200000.00"
+        }
+      },
+      "relationships": {
+        "base_token": {
+          "data": {
+            "id": "solana_So11111111111111111111111111111111111111112",
+            "type": "token"
+          }
+        },
+        "quote_token": {
+          "data": {
+            "id": "solana_EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+            "type": "token"
+          }
+        },
+        "dex": {
+          "data": {
+            "id": "raydium",
+            "type": "dex"
+          }
+        }
+      }
+    },
+    {
+      "id": "solana_FGnmR96VyDTGDSpvd6oXnKKWdtjtF2vh8DV7SiPcDBpV",
+      "type": "pool",
+      "attributes": {
+        "address": "FGnmR96VyDTGDSpvd6oXnKKWdtjtF2vh8DV7SiPcDBpV",
+        "name": "SPYx / USDC",
+        "pool_created_at": "2025-11-10T00:00:00Z",
+        "base_token_price_usd": "598.25",
+        "quote_token_price_usd": "1.0000",
+        "pool_fee_percentage": "0.15",
+        "reserve_in_usd": "820000.00",
+        "market_cap_usd": null,
+        "volume_usd": {
+          "m5": "0",
+          "h1": "0",
+          "h6": "0",
+          "h24": "410000.00"
+        }
+      },
+      "relationships": {
+        "base_token": {
+          "data": {
+            "id": "solana_AWatZGaHi2xtxjUsGk2MG6C9ce72WFM5bX2T4oiEx3QK",
+            "type": "token"
+          }
+        },
+        "quote_token": {
+          "data": {
+            "id": "solana_EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+            "type": "token"
+          }
+        },
+        "dex": {
+          "data": {
+            "id": "orca",
+            "type": "dex"
+          }
+        }
+      }
+    },
+    {
+      "id": "solana_5c7oebBxrxvLS7D1gRSHjLG6bbahEZru96frfHTJWm8V",
+      "type": "pool",
+      "attributes": {
+        "address": "5c7oebBxrxvLS7D1gRSHjLG6bbahEZru96frfHTJWm8V",
+        "name": "NVDAx / USDC",
+        "pool_created_at": "2026-01-20T00:00:00Z",
+        "base_token_price_usd": "138.50",
+        "quote_token_price_usd": "1.0000",
+        "pool_fee_percentage": "0.30",
+        "reserve_in_usd": "185000.00",
+        "market_cap_usd": null,
+        "volume_usd": {
+          "m5": "0",
+          "h1": "0",
+          "h6": "0",
+          "h24": "96400.00"
+        }
+      },
+      "relationships": {
+        "base_token": {
+          "data": {
+            "id": "solana_4dQgChYQ3hEasYYZXPnmcwbyjogCgi7Be6P8W9qfrEPe",
+            "type": "token"
+          }
+        },
+        "quote_token": {
+          "data": {
+            "id": "solana_EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+            "type": "token"
+          }
+        },
+        "dex": {
+          "data": {
+            "id": "orca",
+            "type": "dex"
+          }
+        }
+      }
+    },
+    {
+      "id": "solana_6MtjtHgA2fwFuJVSm18D4br9VUu8p4pdzk8ya1Pfu42",
+      "type": "pool",
+      "attributes": {
+        "address": "6MtjtHgA2fwFuJVSm18D4br9VUu8p4pdzk8ya1Pfu42",
+        "name": "NVDAx / SOL",
+        "pool_created_at": "2026-02-05T00:00:00Z",
+        "base_token_price_usd": "139.05",
+        "quote_token_price_usd": "186.40",
+        "pool_fee_percentage": null,
+        "reserve_in_usd": "62000.00",
+        "market_cap_usd": null,
+        "volume_usd": {
+          "m5": "0",
+          "h1": "0",
+          "h6": "0",
+          "h24": "41200.00"
+        }
+      },
+      "relationships": {
+        "base_token": {
+          "data": {
+            "id": "solana_4dQgChYQ3hEasYYZXPnmcwbyjogCgi7Be6P8W9qfrEPe",
+            "type": "token"
+          }
+        },
+        "quote_token": {
+          "data": {
+            "id": "solana_So11111111111111111111111111111111111111112",
+            "type": "token"
+          }
+        },
+        "dex": {
+          "data": {
+            "id": "raydium",
+            "type": "dex"
+          }
+        }
+      }
+    },
+    {
+      "id": "solana_4RAWHaaC2DS8vwqv2v1tYH9y8TWdtNAC9EqxzJaCYYXj",
+      "type": "pool",
+      "attributes": {
+        "address": "4RAWHaaC2DS8vwqv2v1tYH9y8TWdtNAC9EqxzJaCYYXj",
+        "name": "NVDAx / USDC (DLMM)",
+        "pool_created_at": "2026-03-12T00:00:00Z",
+        "base_token_price_usd": "138.10",
+        "quote_token_price_usd": "1.0000",
+        "pool_fee_percentage": "0.25",
+        "reserve_in_usd": "24000.00",
+        "market_cap_usd": null,
+        "volume_usd": {
+          "m5": "0",
+          "h1": "0",
+          "h6": "0",
+          "h24": "15800.00"
+        }
+      },
+      "relationships": {
+        "base_token": {
+          "data": {
+            "id": "solana_4dQgChYQ3hEasYYZXPnmcwbyjogCgi7Be6P8W9qfrEPe",
+            "type": "token"
+          }
+        },
+        "quote_token": {
+          "data": {
+            "id": "solana_EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+            "type": "token"
+          }
+        },
+        "dex": {
+          "data": {
+            "id": "meteora",
+            "type": "dex"
+          }
+        }
+      }
+    },
+    {
+      "id": "solana_PrN4RipQBLBDQp9aPacFuhZAafFR76LLJbtt6vJXqmg",
+      "type": "pool",
+      "attributes": {
+        "address": "PrN4RipQBLBDQp9aPacFuhZAafFR76LLJbtt6vJXqmg",
+        "name": "NVDAx / USDC (Unverified Mint)",
+        "pool_created_at": "2026-11-15T00:00:00Z",
+        "base_token_price_usd": "1.42",
+        "quote_token_price_usd": "1.0000",
+        "pool_fee_percentage": "0.30",
+        "reserve_in_usd": "14200.00",
+        "market_cap_usd": null,
+        "volume_usd": {
+          "m5": "0",
+          "h1": "0",
+          "h6": "0",
+          "h24": "3100.00"
+        }
+      },
+      "relationships": {
+        "base_token": {
+          "data": {
+            "id": "solana_4bRNvTETj1iMWbyWuUNrbpK5rNPwdi8KhSp2sn17zsiy",
+            "type": "token"
+          }
+        },
+        "quote_token": {
+          "data": {
+            "id": "solana_EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+            "type": "token"
+          }
+        },
+        "dex": {
+          "data": {
+            "id": "raydium",
+            "type": "dex"
+          }
+        }
+      }
+    },
+    {
+      "id": "solana_9vz7ByQK6TRJjLMnzu7qckmATx8C5hPit58icsKSaqrf",
+      "type": "pool",
+      "attributes": {
+        "address": "9vz7ByQK6TRJjLMnzu7qckmATx8C5hPit58icsKSaqrf",
+        "name": "TGMICRO / USDC",
+        "pool_created_at": "2026-03-01T00:00:00Z",
+        "base_token_price_usd": "0.00425",
+        "quote_token_price_usd": "1.0000",
+        "pool_fee_percentage": "1.00",
+        "reserve_in_usd": "1850.00",
+        "market_cap_usd": null,
+        "volume_usd": {
+          "m5": "0",
+          "h1": "0",
+          "h6": "0",
+          "h24": "920.00"
+        }
+      },
+      "relationships": {
+        "base_token": {
+          "data": {
+            "id": "solana_E1xwutzDhV2GbuM2X1RNZhXpeoQLTkTcKrhWPA9zBzc6",
+            "type": "token"
+          }
+        },
+        "quote_token": {
+          "data": {
+            "id": "solana_EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+            "type": "token"
+          }
+        },
+        "dex": {
+          "data": {
+            "id": "meteora",
+            "type": "dex"
+          }
+        }
+      }
+    },
+    {
+      "id": "solana_GGQaBF66TNKcoNhRwk7zx8h4TMMZA5uQgymqa8j5LTYJ",
+      "type": "pool",
+      "attributes": {
+        "address": "GGQaBF66TNKcoNhRwk7zx8h4TMMZA5uQgymqa8j5LTYJ",
+        "name": "DEADLP / USDC",
+        "pool_created_at": "2026-11-28T00:00:00Z",
+        "base_token_price_usd": "0.0150",
+        "quote_token_price_usd": "1.0000",
+        "pool_fee_percentage": "0.30",
+        "reserve_in_usd": "0",
+        "market_cap_usd": null,
+        "volume_usd": {
+          "m5": "0",
+          "h1": "0",
+          "h6": "0",
+          "h24": "450.00"
+        }
+      },
+      "relationships": {
+        "base_token": {
+          "data": {
+            "id": "solana_iZsMzs4jbJYso9Z8mFP8oM28B648dgSiV9iL1BykEtU",
+            "type": "token"
+          }
+        },
+        "quote_token": {
+          "data": {
+            "id": "solana_EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+            "type": "token"
+          }
+        },
+        "dex": {
+          "data": {
+            "id": "raydium",
+            "type": "dex"
+          }
+        }
+      }
+    },
+    {
+      "id": "solana_5gYYc3K7FtC6PZhCxCfBx7TZbV6mBzFDmayHyB3sHshd",
+      "type": "pool",
+      "attributes": {
+        "address": "5gYYc3K7FtC6PZhCxCfBx7TZbV6mBzFDmayHyB3sHshd",
+        "name": "NEGLP / USDC",
+        "pool_created_at": "2026-11-29T00:00:00Z",
+        "base_token_price_usd": "0.0820",
+        "quote_token_price_usd": "1.0000",
+        "pool_fee_percentage": "0.30",
+        "reserve_in_usd": "-125.50",
+        "market_cap_usd": null,
+        "volume_usd": {
+          "m5": "0",
+          "h1": "0",
+          "h6": "0",
+          "h24": "210.00"
+        }
+      },
+      "relationships": {
+        "base_token": {
+          "data": {
+            "id": "solana_7Hc6q6aaA39yXd5zZQup32zVqUA9JSGkTNJDFRShnnNT",
+            "type": "token"
+          }
+        },
+        "quote_token": {
+          "data": {
+            "id": "solana_EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+            "type": "token"
+          }
+        },
+        "dex": {
+          "data": {
+            "id": "orca",
+            "type": "dex"
+          }
+        }
+      }
+    },
+    {
+      "id": "solana_7ynGv6SLbdrrawp9gM9F3zWNtyq6vV94ojcfKRzk85tW",
+      "type": "pool",
+      "attributes": {
+        "address": "7ynGv6SLbdrrawp9gM9F3zWNtyq6vV94ojcfKRzk85tW",
+        "name": "NULLLP / USDC",
+        "pool_created_at": "2026-11-30T00:00:00Z",
+        "base_token_price_usd": "0.2200",
+        "quote_token_price_usd": "1.0000",
+        "pool_fee_percentage": null,
+        "reserve_in_usd": null,
+        "market_cap_usd": null,
+        "volume_usd": {
+          "m5": "0",
+          "h1": "0",
+          "h6": "0",
+          "h24": "310.00"
+        }
+      },
+      "relationships": {
+        "base_token": {
+          "data": {
+            "id": "solana_7bcdNPVkhqKhvXkmxHU6pv82b4k7vER6uRVk3T1L11v8",
+            "type": "token"
+          }
+        },
+        "quote_token": {
+          "data": {
+            "id": "solana_EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+            "type": "token"
+          }
+        },
+        "dex": {
+          "data": {
+            "id": "meteora",
+            "type": "dex"
+          }
+        }
+      }
+    },
+    {
+      "id": "solana_Fbfuw4A614NyfTT2FbZGDksMYtCJzBAEtaBvkQiEKZMv",
+      "type": "pool",
+      "attributes": {
+        "address": "Fbfuw4A614NyfTT2FbZGDksMYtCJzBAEtaBvkQiEKZMv",
+        "name": "GAPPY / USDC",
+        "pool_created_at": "2026-03-10T00:00:00Z",
+        "base_token_price_usd": "0.6400",
+        "quote_token_price_usd": "1.0000",
+        "pool_fee_percentage": "0.30",
+        "reserve_in_usd": "35000.00",
+        "market_cap_usd": null,
+        "volume_usd": {
+          "m5": "0",
+          "h1": "0",
+          "h6": "0",
+          "h24": "0"
+        }
+      },
+      "relationships": {
+        "base_token": {
+          "data": {
+            "id": "solana_AQgVi3Eg8KN8LtDEdG8knrVSyCsBdvhkoUAqMCcuTWnq",
+            "type": "token"
+          }
+        },
+        "quote_token": {
+          "data": {
+            "id": "solana_EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+            "type": "token"
+          }
+        },
+        "dex": {
+          "data": {
+            "id": "orca",
+            "type": "dex"
+          }
+        }
+      }
+    }
+  ],
+  "included": [
+    {
+      "id": "solana_So11111111111111111111111111111111111111112",
+      "type": "token",
+      "attributes": {
+        "address": "So11111111111111111111111111111111111111112",
+        "name": "Wrapped SOL",
+        "symbol": "SOL",
+        "decimals": 9
+      }
+    },
+    {
+      "id": "solana_EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+      "type": "token",
+      "attributes": {
+        "address": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+        "name": "USD Coin",
+        "symbol": "USDC",
+        "decimals": 6
+      }
+    },
+    {
+      "id": "solana_E1xwutzDhV2GbuM2X1RNZhXpeoQLTkTcKrhWPA9zBzc6",
+      "type": "token",
+      "attributes": {
+        "address": "E1xwutzDhV2GbuM2X1RNZhXpeoQLTkTcKrhWPA9zBzc6",
+        "name": "TailGuard MicroCap Token",
+        "symbol": "TGMICRO",
+        "decimals": 6
+      }
+    },
+    {
+      "id": "solana_4dQgChYQ3hEasYYZXPnmcwbyjogCgi7Be6P8W9qfrEPe",
+      "type": "token",
+      "attributes": {
+        "address": "4dQgChYQ3hEasYYZXPnmcwbyjogCgi7Be6P8W9qfrEPe",
+        "name": "NVDAx Synthetic Pool Token A",
+        "symbol": "NVDAx",
+        "decimals": 8
+      }
+    },
+    {
+      "id": "solana_4bRNvTETj1iMWbyWuUNrbpK5rNPwdi8KhSp2sn17zsiy",
+      "type": "token",
+      "attributes": {
+        "address": "4bRNvTETj1iMWbyWuUNrbpK5rNPwdi8KhSp2sn17zsiy",
+        "name": "NVDAx Unverified Clone B",
+        "symbol": "NVDAx",
+        "decimals": 6
+      }
+    },
+    {
+      "id": "solana_AWatZGaHi2xtxjUsGk2MG6C9ce72WFM5bX2T4oiEx3QK",
+      "type": "token",
+      "attributes": {
+        "address": "AWatZGaHi2xtxjUsGk2MG6C9ce72WFM5bX2T4oiEx3QK",
+        "name": "SPYx Tokenized Index Pool Token",
+        "symbol": "SPYx",
+        "decimals": 8
+      }
+    },
+    {
+      "id": "solana_iZsMzs4jbJYso9Z8mFP8oM28B648dgSiV9iL1BykEtU",
+      "type": "token",
+      "attributes": {
+        "address": "iZsMzs4jbJYso9Z8mFP8oM28B648dgSiV9iL1BykEtU",
+        "name": "Drained Zero Reserve Token",
+        "symbol": "DEADLP",
+        "decimals": 6
+      }
+    },
+    {
+      "id": "solana_7Hc6q6aaA39yXd5zZQup32zVqUA9JSGkTNJDFRShnnNT",
+      "type": "token",
+      "attributes": {
+        "address": "7Hc6q6aaA39yXd5zZQup32zVqUA9JSGkTNJDFRShnnNT",
+        "name": "Corrupt Negative Reserve Token",
+        "symbol": "NEGLP",
+        "decimals": 6
+      }
+    },
+    {
+      "id": "solana_7bcdNPVkhqKhvXkmxHU6pv82b4k7vER6uRVk3T1L11v8",
+      "type": "token",
+      "attributes": {
+        "address": "7bcdNPVkhqKhvXkmxHU6pv82b4k7vER6uRVk3T1L11v8",
+        "name": "Unindexed Null Reserve Token",
+        "symbol": "NULLLP",
+        "decimals": 6
+      }
+    },
+    {
+      "id": "solana_AQgVi3Eg8KN8LtDEdG8knrVSyCsBdvhkoUAqMCcuTWnq",
+      "type": "token",
+      "attributes": {
+        "address": "AQgVi3Eg8KN8LtDEdG8knrVSyCsBdvhkoUAqMCcuTWnq",
+        "name": "Illiquid Gapped History Token",
+        "symbol": "GAPPY",
+        "decimals": 6
+      }
+    },
+    {
+      "id": "solana_CpcS8mTcJhSrLNucvhaip3KexnYVX4hCNqwRPWsJnkQz",
+      "type": "token",
+      "attributes": {
+        "address": "CpcS8mTcJhSrLNucvhaip3KexnYVX4hCNqwRPWsJnkQz",
+        "name": "Corrupt Zero Price Row",
+        "symbol": "BADPX",
+        "decimals": 6
+      }
+    },
+    {
+      "id": "raydium",
+      "type": "dex",
+      "attributes": {
+        "name": "Raydium"
+      }
+    },
+    {
+      "id": "orca",
+      "type": "dex",
+      "attributes": {
+        "name": "Orca"
+      }
+    },
+    {
+      "id": "meteora",
+      "type": "dex",
+      "attributes": {
+        "name": "Meteora"
+      }
+    }
+  ]
+}
