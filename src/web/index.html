@@ -1,0 +1,376 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>TailGuard — Solana Long-Tail Risk Terminal</title>
+  <link rel="stylesheet" href="/static/tailguard/styles.css" />
+</head>
+<body>
+  <div class="tg-shell">
+    <header class="tg-header">
+      <div class="tg-brand-block">
+        <div class="tg-brand-row">
+          <h1 class="tg-brand">TailGuard</h1>
+          <span class="tg-badge tg-badge-neutral">Solana MVP</span>
+          <span id="fixture-banner" class="tg-badge tg-badge-fixture hidden" role="status">模拟数据 (FIXTURE MODE)</span>
+        </div>
+        <p class="tg-subtitle">Solana 长尾流动性扫描 · Fractional Kelly 风控 · 因果回测终端</p>
+        <p class="tg-attribution">
+          <a href="https://www.coingecko.com/en/api" target="_blank" rel="noopener noreferrer">Data by Coingecko API</a>
+          <span class="tg-sep">|</span>
+          <a href="https://www.geckoterminal.com" target="_blank" rel="noopener noreferrer">On-chain data powered by GeckoTerminal</a>
+        </p>
+      </div>
+
+      <div class="tg-health-card" aria-live="polite">
+        <div class="tg-health-row">
+          <span class="tg-label">模式</span>
+          <strong id="health-mode" class="tg-mono">—</strong>
+          <span class="tg-label">状态</span>
+          <strong id="health-status" class="tg-mono">—</strong>
+        </div>
+        <div class="tg-health-row">
+          <span class="tg-label">Key</span>
+          <span id="health-key" class="tg-mono">—</span>
+          <span class="tg-label">Provider</span>
+          <span id="health-provider" class="tg-mono">—</span>
+        </div>
+      </div>
+    </header>
+
+    <nav class="tg-tabs" role="tablist" aria-label="TailGuard 模块">
+      <button id="tab-btn-scanner-risk" class="tg-tab is-active" role="tab" aria-selected="true" aria-controls="panel-scanner-risk" tabindex="0" data-tab="scanner-risk">
+        ① 长尾扫描与 Kelly 风控
+      </button>
+      <button id="tab-btn-backtest" class="tg-tab" role="tab" aria-selected="false" aria-controls="panel-backtest" tabindex="-1" data-tab="backtest">
+        ② Walk-Forward &amp; HWM
+      </button>
+      <button id="tab-btn-rwa" class="tg-tab" role="tab" aria-selected="false" aria-controls="panel-rwa" tabindex="-1" data-tab="rwa">
+        ③ Solana RWA 比较
+      </button>
+    </nav>
+
+    <main class="tg-main">
+      <!-- TAB 1: SCANNER + KELLY RISK CALCULATOR + IMPACT CURVE -->
+      <section id="panel-scanner-risk" class="tg-panel" role="tabpanel" aria-labelledby="tab-btn-scanner-risk">
+        <div class="tg-panel-head">
+          <div>
+            <h2>① 长尾池子扫描与 Kelly 仓位计算器</h2>
+            <p class="tg-attribution">
+              <a href="https://www.coingecko.com/en/api" target="_blank" rel="noopener noreferrer">Data by Coingecko API</a>
+              <span class="tg-sep">|</span>
+              <a href="https://www.geckoterminal.com" target="_blank" rel="noopener noreferrer">On-chain data powered by GeckoTerminal</a>
+            </p>
+          </div>
+          <div class="tg-meta-strip">
+            <span>抓取时间: <strong id="scan-fetched-at" class="tg-mono">—</strong></span>
+            <span>跳过脏行: <strong id="scan-skipped" class="tg-mono">0</strong></span>
+            <span id="scan-stale-badge" class="tg-badge tg-badge-neutral">FRESH</span>
+          </div>
+        </div>
+
+        <form id="scan-form" class="tg-toolbar" novalidate>
+          <label class="tg-field">
+            <span>视图</span>
+            <select id="scan-view" name="view">
+              <option value="top">Top 池</option>
+              <option value="new">New 新池</option>
+              <option value="search">Search 搜索</option>
+              <option value="mint">Mint 查池</option>
+            </select>
+          </label>
+          <label class="tg-field tg-field-grow">
+            <span id="scan-input-label">搜索词 / Mint</span>
+            <input id="scan-input" name="input" type="text" placeholder="例如 NVDAx 或 Solana Mint Base58" autocomplete="off" />
+          </label>
+          <label class="tg-field tg-field-sm">
+            <span>页码</span>
+            <input id="scan-page" name="page" type="number" min="1" max="10" value="1" />
+          </label>
+          <button id="scan-submit" type="submit" class="tg-btn tg-btn-primary">查询池子</button>
+        </form>
+
+        <div class="tg-filter-bar">
+          <label class="tg-check">
+            <input id="filter-longtail-enabled" type="checkbox" checked />
+            <span>启用长尾筛选（仅前端展示，不改原始数据）</span>
+          </label>
+          <label class="tg-inline-field">
+            <span>储备下限 $</span>
+            <input id="filter-min-reserve" type="text" value="10000" class="tg-mono" />
+          </label>
+          <label class="tg-inline-field">
+            <span>储备上限 $</span>
+            <input id="filter-max-reserve" type="text" value="1000000" class="tg-mono" />
+          </label>
+          <label class="tg-inline-field">
+            <span>24h 量下限 $</span>
+            <input id="filter-min-volume" type="text" value="1000" class="tg-mono" />
+          </label>
+          <div class="tg-pager">
+            <button id="scan-prev-page" type="button" class="tg-btn">上一页</button>
+            <span id="scan-page-indicator" class="tg-mono">Page 1</span>
+            <button id="scan-next-page" type="button" class="tg-btn">下一页</button>
+          </div>
+        </div>
+
+        <div id="scan-error" class="tg-alert tg-alert-error hidden" role="alert">
+          <div class="tg-alert-body">
+            <strong id="scan-error-code" class="tg-mono">ERROR</strong>
+            <span id="scan-error-msg"></span>
+            <span id="scan-error-retry" class="tg-mono"></span>
+          </div>
+          <p class="tg-attribution">
+            <a href="https://www.coingecko.com/en/api" target="_blank" rel="noopener noreferrer">Data by Coingecko API</a>
+          </p>
+        </div>
+
+        <div class="tg-split">
+          <div class="tg-card tg-table-card">
+            <div class="tg-card-head">
+              <h3>候选池列表</h3>
+              <p class="tg-attribution">
+                <a href="https://www.coingecko.com/en/api" target="_blank" rel="noopener noreferrer">Data by Coingecko API</a>
+              </p>
+            </div>
+            <div class="tg-table-wrap">
+              <table class="tg-table">
+                <thead>
+                  <tr>
+                    <th>交易对 / 完整地址</th>
+                    <th>DEX</th>
+                    <th class="num">价格 USD</th>
+                    <th class="num">24h 量 USD</th>
+                    <th class="num">总储备 USD</th>
+                    <th class="num">跨池价格差（非 bid/ask）</th>
+                    <th>标记</th>
+                    <th>操作</th>
+                  </tr>
+                </thead>
+                <tbody id="scan-tbody">
+                  <tr><td colspan="8" class="tg-empty">正在加载池子列表...</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <aside class="tg-card tg-detail-card" aria-live="polite">
+            <div class="tg-card-head">
+              <h3>单池详情校验</h3>
+              <span id="detail-stale-badge" class="tg-badge tg-badge-neutral">—</span>
+            </div>
+            <div id="detail-error" class="tg-alert tg-alert-error hidden" role="alert">
+              <div class="tg-alert-body">
+                <strong id="detail-error-code" class="tg-mono">ERROR</strong>
+                <span id="detail-error-msg"></span>
+                <span id="detail-error-retry" class="tg-mono"></span>
+              </div>
+              <p class="tg-attribution">
+                <a href="https://www.coingecko.com/en/api" target="_blank" rel="noopener noreferrer">Data by Coingecko API</a>
+              </p>
+            </div>
+            <dl class="tg-kv">
+              <dt>Pool 地址</dt><dd id="detail-pool-address" class="tg-mono tg-break">—</dd>
+              <dt>Selected Mint</dt><dd id="detail-selected-mint" class="tg-mono tg-break">—</dd>
+              <dt>Base / Quote Mint</dt><dd id="detail-pair-mints" class="tg-mono tg-break">—</dd>
+              <dt>DEX</dt><dd id="detail-dex" class="tg-mono">—</dd>
+              <dt>价格 USD</dt><dd id="detail-price" class="tg-mono">—</dd>
+              <dt>24h 成交量 USD</dt><dd id="detail-volume" class="tg-mono">—</dd>
+              <dt>总储备 USD（非单侧深度）</dt><dd id="detail-reserve" class="tg-mono">—</dd>
+              <dt>池费率 / 来源</dt><dd id="detail-fee" class="tg-mono">—</dd>
+              <dt>跨池价格差（非 bid/ask）</dt><dd id="detail-dispersion" class="tg-mono">—</dd>
+              <dt>快照时间 / 年龄(s)</dt><dd id="detail-age" class="tg-mono tg-break">—</dd>
+              <dt>后端 Flags</dt><dd id="detail-flags" class="tg-mono tg-break">—</dd>
+            </dl>
+            <div class="tg-detail-actions">
+              <button id="detail-use-base" type="button" class="tg-btn" disabled>选 Base 校验</button>
+              <button id="detail-use-quote" type="button" class="tg-btn" disabled>选 Quote 校验</button>
+              <button id="detail-goto-risk" type="button" class="tg-btn tg-btn-primary" disabled>送入 Kelly 计算器</button>
+            </div>
+            <p class="tg-attribution">
+              <a href="https://www.coingecko.com/en/api" target="_blank" rel="noopener noreferrer">Data by Coingecko API</a>
+              <span class="tg-sep">|</span>
+              <a href="https://www.geckoterminal.com" target="_blank" rel="noopener noreferrer">On-chain data powered by GeckoTerminal</a>
+            </p>
+          </aside>
+        </div>
+
+        <!-- KELLY RISK CALCULATOR & IMPACT CURVE (IN TAB 1) -->
+        <section id="risk-section" class="tg-sub-section" aria-label="Kelly 仓位计算器">
+          <div class="tg-panel-head">
+            <div>
+              <h3>Kelly 仓位计算器与冲击曲线</h3>
+              <p class="tg-attribution">
+                <a href="https://www.coingecko.com/en/api" target="_blank" rel="noopener noreferrer">Data by Coingecko API</a>
+                <span class="tg-sep">|</span>
+                <a href="https://www.geckoterminal.com" target="_blank" rel="noopener noreferrer">On-chain data powered by GeckoTerminal</a>
+              </p>
+            </div>
+            <span class="tg-note">十进制字符串提交，仅直展示后端输出</span>
+          </div>
+
+          <form id="risk-form" class="tg-risk-form" novalidate>
+            <label class="tg-field tg-field-grow">
+              <span>Pool Address (Base58)</span>
+              <input id="risk-pool" name="pool_address" type="text" class="tg-mono" placeholder="Solana Pool Base58" required />
+            </label>
+            <label class="tg-field tg-field-grow">
+              <span>Selected Mint (Base58)</span>
+              <input id="risk-mint" name="selected_mint" type="text" class="tg-mono" placeholder="Solana Mint Base58" required />
+            </label>
+            <label class="tg-field">
+              <span>本金 capital_usd</span>
+              <input id="risk-capital" name="capital_usd" type="text" class="tg-mono" value="10000.00" required />
+            </label>
+            <label class="tg-field">
+              <span>拟单 proposed_usd</span>
+              <input id="risk-proposed" name="proposed_usd" type="text" class="tg-mono" value="500.00" required />
+            </label>
+            <label class="tg-field tg-field-sm">
+              <span>点差 spread_bps</span>
+              <input id="risk-spread" name="spread_bps" type="text" class="tg-mono" value="50" required />
+            </label>
+            <label class="tg-field tg-field-sm">
+              <span>费率覆盖 fee_bps_override</span>
+              <input id="risk-fee-override" name="fee_bps_override" type="text" class="tg-mono" placeholder="留空则用池/默认" />
+            </label>
+            <button id="risk-submit" type="submit" class="tg-btn tg-btn-primary">计算风控报价</button>
+          </form>
+
+          <div id="risk-error" class="tg-alert tg-alert-error hidden" role="alert">
+            <div class="tg-alert-body">
+              <strong id="risk-error-code" class="tg-mono">ERROR</strong>
+              <span id="risk-error-msg"></span>
+              <span id="risk-error-retry" class="tg-mono"></span>
+            </div>
+            <p class="tg-attribution">
+              <a href="https://www.coingecko.com/en/api" target="_blank" rel="noopener noreferrer">Data by Coingecko API</a>
+            </p>
+          </div>
+
+          <div id="risk-status-banner" class="tg-alert tg-alert-neutral" role="status">
+            <strong id="risk-status-code" class="tg-mono">READY</strong>
+            <span id="risk-status-text">请从上方列表选择池子或填写参数后点击“计算风控报价”。</span>
+          </div>
+
+          <div class="tg-kpi-grid">
+            <div class="tg-kpi"><span>safe_max_usd</span><strong id="risk-safe-max" class="tg-mono">—</strong></div>
+            <div class="tg-kpi"><span>recommended_usd</span><strong id="risk-recommended" class="tg-mono">—</strong></div>
+            <div class="tg-kpi"><span>有效深度代理 D_live</span><strong id="risk-depth" class="tg-mono">—</strong></div>
+            <div class="tg-kpi"><span>拟单冲击 proposed_impact_bps</span><strong id="risk-impact" class="tg-mono">—</strong></div>
+            <div class="tg-kpi"><span>假设费率 (来源)</span><strong id="risk-fee-info" class="tg-mono">—</strong></div>
+            <div class="tg-kpi"><span>假设点差 (来源)</span><strong id="risk-spread-info" class="tg-mono">—</strong></div>
+            <div class="tg-kpi"><span>样本净期望 / Quarter Kelly</span><strong id="risk-kelly-info" class="tg-mono">—</strong></div>
+            <div class="tg-kpi"><span>快照时间 / 年龄</span><strong id="risk-source-info" class="tg-mono tg-break">—</strong></div>
+          </div>
+
+          <div class="tg-split">
+            <div class="tg-card">
+              <div class="tg-card-head">
+                <h3>五道硬上限与绑定项</h3>
+                <p class="tg-attribution">
+                  <a href="https://www.coingecko.com/en/api" target="_blank" rel="noopener noreferrer">Data by Coingecko API</a>
+                </p>
+              </div>
+              <dl class="tg-kv">
+                <dt>Equity Cap</dt><dd id="limit-equity" class="tg-mono">—</dd>
+                <dt>Portfolio Cap (10% E)</dt><dd id="limit-portfolio" class="tg-mono">—</dd>
+                <dt>Depth Cap (2% D_live)</dt><dd id="limit-depth" class="tg-mono">—</dd>
+                <dt>Volume Cap (1% V24)</dt><dd id="limit-volume" class="tg-mono">—</dd>
+                <dt>Quarter Kelly Cap</dt><dd id="limit-kelly" class="tg-mono">—</dd>
+                <dt>Binding Limits</dt><dd id="limit-binding" class="tg-mono tg-break">—</dd>
+                <dt>Data Flags</dt><dd id="risk-flags" class="tg-mono tg-break">—</dd>
+              </dl>
+            </div>
+
+            <div class="tg-card">
+              <div class="tg-card-head">
+                <h3>拟单冲击曲线（仅后端实测点）</h3>
+                <p class="tg-attribution">
+                  <a href="https://www.coingecko.com/en/api" target="_blank" rel="noopener noreferrer">Data by Coingecko API</a>
+                  <span class="tg-sep">|</span>
+                  <a href="https://www.geckoterminal.com" target="_blank" rel="noopener noreferrer">On-chain data powered by GeckoTerminal</a>
+                </p>
+              </div>
+              <div id="impact-chart-note" class="tg-note">仅绘制 /api/risk/quote 实际返回的有限 proposed_impact_bps 点；null 点不补数。</div>
+              <svg id="impact-svg" class="tg-svg" viewBox="0 0 560 240" role="img" aria-label="拟单冲击曲线"></svg>
+            </div>
+          </div>
+        </section>
+      </section>
+
+      <!-- TAB 2: WALK-FORWARD & HWM PLACEHOLDER (LT-09) -->
+      <section id="panel-backtest" class="tg-panel hidden" role="tabpanel" aria-labelledby="tab-btn-backtest" hidden>
+        <div class="tg-panel-head">
+          <div>
+            <h2>② Walk-Forward &amp; HWM 回测台</h2>
+            <p class="tg-attribution">
+              <a href="https://www.coingecko.com/en/api" target="_blank" rel="noopener noreferrer">Data by Coingecko API</a>
+              <span class="tg-sep">|</span>
+              <a href="https://www.geckoterminal.com" target="_blank" rel="noopener noreferrer">On-chain data powered by GeckoTerminal</a>
+            </p>
+          </div>
+          <span class="tg-badge tg-badge-neutral">LT-09 占位</span>
+        </div>
+
+        <div id="lt09-backtest-mount" class="tg-card tg-placeholder">
+          <h3>Walk-Forward 因果回测与 HWM 冷却台（LT-09 待接入）</h3>
+          <p>将在 LT-09 接入 <code>POST /api/backtests/walk-forward</code> 双策略逐日净值曲线、20 日 UTC 折叠区间、基准外推核验与 HWM 冷却状态表。</p>
+          <dl class="tg-kv">
+            <dt>已选 Pool Address</dt><dd id="bt-hook-pool" class="tg-mono tg-break">—</dd>
+            <dt>已选 Selected Mint</dt><dd id="bt-hook-mint" class="tg-mono tg-break">—</dd>
+          </dl>
+          <p class="tg-attribution">
+            <a href="https://www.coingecko.com/en/api" target="_blank" rel="noopener noreferrer">Data by Coingecko API</a>
+            <span class="tg-sep">|</span>
+            <a href="https://www.geckoterminal.com" target="_blank" rel="noopener noreferrer">On-chain data powered by GeckoTerminal</a>
+          </p>
+        </div>
+      </section>
+
+      <!-- TAB 3: SOLANA RWA COMPARISON PLACEHOLDER (LT-09) -->
+      <section id="panel-rwa" class="tg-panel hidden" role="tabpanel" aria-labelledby="tab-btn-rwa" hidden>
+        <div class="tg-panel-head">
+          <div>
+            <h2>③ Solana RWA 比较</h2>
+            <p class="tg-attribution">
+              <a href="https://www.coingecko.com/en/api" target="_blank" rel="noopener noreferrer">Data by Coingecko API</a>
+              <span class="tg-sep">|</span>
+              <a href="https://www.geckoterminal.com" target="_blank" rel="noopener noreferrer">On-chain data powered by GeckoTerminal</a>
+            </p>
+          </div>
+          <span class="tg-badge tg-badge-neutral">LT-09 占位</span>
+        </div>
+
+        <div id="lt09-rwa-mount" class="tg-card tg-placeholder">
+          <h3>Solana RWA 池与长尾池对比视图（LT-09 待接入）</h3>
+          <p>将在 LT-09 展示长尾代币池与高流动性蓝筹 / Solana RWA 对比池的流动性深度、冲击敏感度与回撤对比。</p>
+          <dl class="tg-kv">
+            <dt>当前主标 Pool</dt><dd id="rwa-hook-pool" class="tg-mono tg-break">—</dd>
+            <dt>当前主标 Mint</dt><dd id="rwa-hook-mint" class="tg-mono tg-break">—</dd>
+          </dl>
+          <p class="tg-attribution">
+            <a href="https://www.coingecko.com/en/api" target="_blank" rel="noopener noreferrer">Data by Coingecko API</a>
+            <span class="tg-sep">|</span>
+            <a href="https://www.geckoterminal.com" target="_blank" rel="noopener noreferrer">On-chain data powered by GeckoTerminal</a>
+          </p>
+        </div>
+      </section>
+    </main>
+
+    <footer class="tg-footer">
+      <div>
+        <a href="https://www.coingecko.com/en/api" target="_blank" rel="noopener noreferrer">Data by Coingecko API</a>
+        <span class="tg-sep">|</span>
+        <a href="https://www.geckoterminal.com" target="_blank" rel="noopener noreferrer">On-chain data powered by GeckoTerminal</a>
+      </div>
+      <div class="tg-footer-status">
+        数据状态: <strong id="footer-data-state" class="tg-mono">—</strong>
+      </div>
+    </footer>
+  </div>
+
+  <script src="/static/tailguard/app.js" defer></script>
+</body>
+</html>

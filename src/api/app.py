@@ -6,12 +6,14 @@ import json
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import httpx
 from fastapi import Depends, FastAPI, Query, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.types import ASGIApp, Receive, Scope, Send
 
@@ -39,6 +41,7 @@ _SAFE_VALIDATION_MSG = "Request validation failed. Check path, query, or JSON bo
 _SAFE_INTERNAL_MSG = "An unexpected internal server error occurred."
 _SAFE_NOT_FOUND_MSG = "Requested resource was not found."
 _SAFE_HTTP_MSG = "Request could not be processed."
+_WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 
 _SAFE_MESSAGE_BY_CODE: dict[ErrorCode, str] = {
     "VALIDATION_ERROR": _SAFE_VALIDATION_MSG,
@@ -373,6 +376,20 @@ def create_app(
             source=combined_source,
         )
         return run_walk_forward(body, combined_series, as_of_utc=data_client.now_utc())
+
+    if _WEB_DIR.is_dir():
+        fastapi_app.mount(
+            "/static/tailguard",
+            StaticFiles(directory=str(_WEB_DIR)),
+            name="tailguard-static",
+        )
+
+    @fastapi_app.get("/", include_in_schema=False)
+    async def get_dashboard() -> FileResponse:
+        index_path = _WEB_DIR / "index.html"
+        if not index_path.is_file():
+            raise StarletteHTTPException(status_code=500, detail="Dashboard assets missing.")
+        return FileResponse(path=str(index_path), media_type="text/html; charset=utf-8")
 
     return fastapi_app
 

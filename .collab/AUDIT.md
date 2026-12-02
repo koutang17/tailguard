@@ -4,45 +4,44 @@
 
 ## Latest Verdict
 
-**PASS · LT-07 · 2026-12-03**
+**PASS · LT-08 · 2026-12-03**
 
-**FastAPI 五路由 + OpenAPI 契约通过；开放计数：Blocker 0 / Major 0 / Minor 0。**
+**单页前端 + 冻结 API 契约通过；开放计数：Blocker 0 / Major 0 / Minor 0。**
 
-冻结工作树（非提交）：main `17d772367d66de75e7ed839d73262f2e6835d5cd`，SHA256：
+冻结工作树（非提交）：main `f34f75e58455a742059fe393dedbdff84626e19f`，SHA256：
 
-- `.collab/SPEC.md` `B9DD213565EE59A867F3509EEA2CEC95D2F18225DCE2DFA9F7D09CD20A346512`
-- `pyproject.toml` `750009EE52D8314B1181F005A45C0093D7B9B8672F50E0076B142033F789A295`
-- `src/schemas.py` `DAC6A6CA277267587100A07169AE48CB52DAD2C8AB04FDF763C3EB542A793501`
-- `src/data/errors.py` `E54FFB7219E08EF45304C525BC6390A98AB634A08DB63A46E9E1D4BA6B3F6CD4`
-- `src/api/app.py` `230D8D63745538ED107ABDADDFF7E19EE724F0E1883C2028BA8D9533B71AAB43`
-- `src/api/__init__.py` `9ADD62C782304444EAB53527C8A7CB00089FD3A0D869A6C4433C284E4865C254`
-- `tests/test_api.py` `CD51043C32E89B3B4F7CC03AEC9CE7691C6732A67B4F58F882FD0415A91BAEB9`
+- `.collab/SPEC.md` `B9DD213565EE59A867F3509EEA2CEC95D2F18225DCE2DFA9F7D09CD20A346512`（未改）
+- `src/api/app.py` `24794E81417E132F4EAF7C7B3043A12A2F1803DD1D72EF565B194DE19A91F028`
+- `src/web/index.html` `72FD9D08AF95ED6451B0F6BFCEEE1C9391999F539DC354D1E8AB849894EC1E38`
+- `src/web/styles.css` `1C40CB856750766EBFC392DB1B811A2250386DBE26A0D1E5D33EC4FBE9A8E97D`
+- `src/web/app.js` `0F8F5F4D99BA2328374CA88B1AB2B448790958C0851B89B97043682C0A408CD1`
+- `tests/test_web.py` `6C2C5219A5FE015480319B624EB6FB13D0A30ADF58F5D9C39BF3EDAD495502F8`
 
-项目 `.venv` 断网全量 **102/102 通过**（12.01 s；94 旧 + 8 API）。未改业务/配置/SPEC/Git/环境，未读真实 `.env`，未回显 Key。
+项目 `.venv` 断网全量 **105/105 通过**（102 旧 + 3 web；18.94 s 见 Codex，本机复跑 14.05 s）。未改业务/测试/SPEC/环境/Git，未读真实 `.env`，未回显 Key。
 
 ## 4-Point Redline Checklist
 
 | # | 红线 | 状态 | 证据 |
 |---|------|------|------|
-| 1 | 零 API Key / 密钥硬编码，日志/异常/校验/HTTP 响应无泄露 | 通过 | OpenAPI/错误体无 Key 或片段；请求校验统一固定消息；注入的未脱敏 `TailGuardDataError`（含 Key 与本地路径）被安全消息覆盖；未捕获异常固定 500 `INTERNAL_ERROR`；429/503 仅回传秒数与 `Retry-After`；未读真实 `.env`。 |
-| 2 | 回测无未来函数泄露 / 无重复实现 | 通过 | API 直接调用冻结的 `run_walk_forward`，未复制公式；训练与 OOS 分两次按 K 根/日期取数；稀疏训练 parity 与 730 日 OOS 拆分用例通过；`GET /` 不存在，无 LT-08 页面。 |
-| 3 | 除零 / NaN / 严格 JSON | 通过 | 五路由响应统一 `StrictJSONResponse(allow_nan=False)`；risk/backtest 输出与错误体均严格 JSON；500/422/404/503 信封仅 `{error:{code,message,retry_after_s}}`；`ErrorCode` 含 `INTERNAL_ERROR`。 |
-| 4 | 行情/回测保留 `Data by Coingecko API` 署名 | 通过（UI 错误态留 LT-08） | 扫描、单池、risk、backtest 响应 `source.attribution` 精确；fixture 数据、缓存命中与 stale fallback 均保留；health 无 source；错误 UI 署名按任务约定留 LT-08。 |
+| 1 | 前端/API 无 Key 泄露、DOM XSS 安全 | 通过 | web 资产无 `innerHTML`/`outerHTML`/`insertAdjacentHTML`/`document.write`/`eval(`/`new Function`；API 错误/池字段/错误消息全部 `textContent`；错误文本即使含 HTML 也不执行；JS 仅相对 `fetch` 本站 API；OpenAPI/错误体无 Key。 |
+| 2 | 无未来函数 / 无公式克隆 / 无 LT-09 | 通过 | 前端只提交 `/api/risk/quote` 并绘制后端 `proposed_impact_bps`；无本地点差/冲击/往返成本/20% 公式；采样 q 仍由后端逐个报价；Tab2/3 仅 `LT-09 占位`；OpenAPI paths 仍恰 5，risk/backtest/schemas 未改。 |
+| 3 | null / 有限 JSON / 精度 | 通过 | `fmtScalar/fmtUsd/fmtBps/fmtPct` 对 null/undefined/NaN/Infinity 统一 “—”；`proposed_impact_bps=null` 不绘图；Sharpe null 显示不可定义；金额字符串原样提交，显示仅格式化；0.009 本金边界无采样四舍五入造超额 q。 |
+| 4 | 行情/回测署名 | 通过（错误 UI 也含署名） | 页首、三模块、表格/图表、三个错误盒、Tab2/3、页脚均有精确 `Data by Coingecko API`；链上数据旁 `On-chain data powered by GeckoTerminal`；fixture 页首 “模拟数据”；STALE/空/加载/错误/fixture 均保留。 |
 
-## HTTP / Contract Verification
+## UI / DOM / Contract Verification
 
 | 项目 | 冻结版证据 |
 |---|---|
-| 五路由 | `GET /api/health`、`GET /api/pools`、`GET /api/pools/{pool_address}`、`POST /api/risk/quote`、`POST /api/backtests/walk-forward` 全部 TestClient 200；无 `GET /` 页面。 |
-| OpenAPI/Docs | `/openapi.json` 200、paths 恰为上述 5 条；`/docs` 200，`/redoc` 404；响应模型引用 RiskResult/BacktestResult/PoolScanResult/PoolDetailResult/HealthStatus；ErrorResponse 枚举含 `INTERNAL_ERROR`。 |
-| 429/503 Retry-After | 上游 429 → 503 `UPSTREAM_RATE_LIMIT`，`retry_after_s:42` 且 `Retry-After:42`；上游 503 → 503 `UPSTREAM_UNAVAILABLE`，`retry_after_s:12` 且 `Retry-After:12`；缺失 Key 无 Retry-After。 |
-| ASGI/异常 | 注入非脱敏 `TailGuardDataError` 不泄露 secret/path；内部 Pydantic 校验失败与 RuntimeError 均返回 500 `INTERNAL_ERROR`，TestClient 不再抛出；`_InternalErrorGuardMiddleware` 覆盖响应前异常。 |
-| 校验/原始输入 | 422 统一固定消息；query/path/body 中 Key 片段不进入错误/日志/响应；缺失 `selected_mint`、坏 page、短 query、mint mismatch、未知 pool 均按 422/404 返回。 |
-| lifespan/数据层 | 单 lifespan 共享同一 `CoinGeckoAnalystClient`，退出时关闭 owned client；导入 `src.api.app` 不实例化 settings/不读 Key；五端点全部走冻结 client/risk/backtest。 |
-| 风险 stale | 45s 503 stale fallback → 200 `STALE_DATA` + 0，source.stale=true、attribution 精确；>120s 快照仍 `STALE_DATA` + 0，优先于历史不足。 |
-| 回测取数 | 训练与 OOS 分开：训练 `end_date=start`、limit 1000；OOS `[start,end)`；稀疏 prior 与 direct core 完全 parity；730 日 OOS + 60 训练不触 730 日 OHLCV 上限，37 折、末折 10 日、Sharpe 有限。 |
-| 四个 fixture 池 | THIN_MICRO、MID_NVDAX、RWA_SPYX、DIRTY_GAPPY_ZEROVOL 全链路 client→risk→backtest；脏/缺/零量无合成成交、零仓位/计数正确、严格 JSON、来源精确。 |
-| 错误 500 | `INTERNAL_ERROR` 固定消息 `An unexpected internal server error occurred.`，`retry_after_s:null`，响应前异常由中间件兜底；无 raw input/path/key。 |
+| 入口/静态/OpenAPI | `GET /` 200 HTML；`/static/tailguard/styles.css`、`app.js` 200 且 content-type 正确；`/openapi.json` 200，paths 仍恰 5；`/docs` 200；`/redoc` 404。 |
+| XSS | 静态扫描无危险 sink；错误 code/message/retry、pool/symbol/mint、flags、binding limits 全部 `textContent`；URL 用 `encodeURIComponent`/`URLSearchParams`；无外部脚本/字体/CSS。 |
+| 页签/窄屏 | 3 个 ARIA tab 与 tabpanel 一一对应；Tab1 扫描+Kelly+SVG，Tab2/3 仅 LT-09 占位；640px 全页无横向滚动（Codex 浏览器实证 + CSS `overflow-x:clip`、table/tabs 局部滚动、KPI `min-width:0`/`overflow-wrap:anywhere`）；270.2703 bps 不溢出。 |
+| 报价真实样本 | NVDAx 选中→同 Tab1 transfer；实际 API 返回 `proposed_impact_bps=270.270270…`，显示 `270.2703 bps`；main + recommended + 最多 4 个后端采样点；仅后端返回点绘制，null 点不补数；无 JS 重算。 |
+| 采样冻结/清理 | `frozenBasePayload=Object.freeze(buildRiskPayload())`；采样用同一身份/费率/本金/点差；输入/选池变化 abort + seq + 清空旧图；超额拟单 422 后署名仍可见、旧图清空。 |
+| 0.009 边界 | 采样只在 `cap>=0.01` 时启动；q 用 `Math.floor(v*100)` 向下取分、`floored>cap` 即弃、跳过与 proposed/recommended 重复点，不会因四舍五入产生 q>capital。 |
+| 状态署名 | 加载（“正在加载…”）/空表/错误盒/STALE 徽标/fixture banner/health 状态均保留署名；三个模块和图表附近均可见精确文本。 |
+| 错误/Retry | 4xx/5xx 使用统一 error 信封显示 code/message/retry_after_s；有限 retry 做倒计时但不自动重试；422/404/500/429/503 不泄露 raw input/key/path。 |
+| API 未改写 | `src/api/app.py` 仅新增 `/static/tailguard` 与 `include_in_schema=False` 的 `GET /`；OpenAPI 5 paths、RiskResult/BacktestResult schema、risk/backtest 公式均未变；102 旧测试全过。 |
+| 无 LT-09 | Tab2/3 只有占位 DOM 和 hook 地址，无 backtest/RWA 表单或 JS API 调用；无新增 OpenAPI 路由。 |
 
 ## Open Items
 
@@ -52,24 +51,26 @@
 | Major | 0 | 无 |
 | Minor | 0 | 无 |
 
-## History — LT-06（前次 PASS，保留）
+## History — LT-07（前次 PASS，保留）
 
-**PASS · LT-06 · 2026-12-03**；main 14a7a76；94/94。主/备 Key、片段、URL 编码、非 ASCII auth、200 payload 反射、token_side/mint/pool 地址、cutoff/huge epoch、45s fallback/121s 老化、15m/24h 缓存、四池 E2E、严格 JSON、attribution 全部通过；开放 0/0/0。
+**PASS · LT-07 · 2026-12-03**；main 17d7723；102/102。FastAPI 五路由 + `/openapi.json` + `/docs` 全 200、paths 恰 5；429/503 Retry-After、ASGI/校验 raw input、500 INTERNAL_ERROR 不抛、45s stale 归零、稀疏/730 回测、lifespan 共享、严格 JSON、attribution 全部通过；开放 0/0/0。
+
+## History — LT-06（保留）
+
+**PASS · LT-06 · 2026-12-03**；main 14a7a76；94/94。双 Key/片段/反射、token_side/mint、cutoff/huge epoch、45s/121s/15m/24h 缓存、四池 E2E、严格 JSON、attribution；开放 0/0/0。
 
 ## History — LT-05-SPEC-CLOSE（保留）
 
-**PASS · LT-05-SPEC-CLOSE · 2026-12-02**；SPEC CECEDE… 与 b27a59b 基线对齐：SourceMeta.snapshot_age_s、EquityPoint 17、FoldSummary 12（train 可空）、BacktestMetrics 3、BaselineDepthCheck 3、BacktestResult 8（基线实际 7，前次 8→9 为计数误差）、§3.3/§3.4/§4.1 API 字段同步；83/83，开放 0/0/0。
+**PASS · LT-05-SPEC-CLOSE · 2026-12-02**；SPEC CECEDE… 与 b27a59b 基线对齐，EquityPoint 17、FoldSummary 12（train 可空）、BacktestResult 8 等；83/83，开放 0/0/0。
 
 ## History — LT-05-FIX（保留）
 
-**PASS · LT-05-FIX · 2026-12-02**；三项 Minor 关闭（逐点/折/总 excess 与深度、精确 15%/guard 归零/缺 K 冷却、无效日计数）；高精度 Σq/ΣD 累计 Major 修复；730 日 37 折 0.612–0.645 s；LT-04 1,163 quote/180 cost/14,400 Kelly 与 b27a59b 0 diff。
+**PASS · LT-05-FIX · 2026-12-02**；三项 Minor 关闭，高精度 Σq/ΣD Major 修复；730 日 37 折 0.612–0.645 s；LT-04 1,163 quote/180 cost/14,400 Kelly 与 b27a59b 0 diff。
 
 ## History — LT-05（保留）
 
-原审计 `src/backtest.py`（7FF7…）、`tests/test_backtest.py`（7C02…）等；72/72。730 日 OOS、37 折（末折 10 日）0.874–0.957 s；交易因果/同口径成本/分折超额/20% 边界/双水位冷却/破产/严格 JSON 均复验；当时 3 项 Minor 由 LT-05-FIX 关闭。
+原审计 `src/backtest.py`（7FF7…）、`tests/test_backtest.py`（7C02…）等；72/72。730 日 OOS、37 折（末折 10 日）0.874–0.957 s；因果/成本/超额/20%/HWM/破产/严格 JSON 复验；3 项 Minor 由 LT-05-FIX 关闭。
 
 ## History — LT-04（保留）
 
-**PASS · LT-04 · 2026-12-02**；核对基线 d7165dd、`src/risk.py`、`tests/test_risk.py` 与 SPEC §2.2–2.3、§3.1–3.2、§4–5；61/61 通过。滑点/冲击/Kelly 精确有理数、60 次二分与向下美分、stale 拒仓、署名均通过；回测/HTTP/UI 留后续阶段。
-
-LT-04 无未解决 Blocker、Major 或 Minor；后续逐折可见性、入场时序与 UI 署名已在 LT-05/LT-06/LT-07 续验。
+**PASS · LT-04 · 2026-12-02**；61/61。滑点/冲击/Kelly 精确有理数、60 次二分与向下美分、stale 拒仓、署名通过；回测/HTTP/UI 留后续。无未解决 Blocker/Major/Minor；后续逐折可见性、入场时序与 UI 署名已在 LT-05–LT-08 续验。
