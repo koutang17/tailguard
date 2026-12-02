@@ -372,6 +372,7 @@ def parse_single_pool_payload(
     *,
     source: SourceMeta,
     selected_mint: str | None = None,
+    expected_pool_address: str | None = None,
 ) -> PoolDetailResult:
     """Parse `/onchain/networks/solana/pools/{pool_address}` response (fail-closed on bad data)."""
     if not isinstance(payload, Mapping) or not isinstance(payload.get("data"), Mapping):
@@ -400,6 +401,13 @@ def parse_single_pool_payload(
             message=f"Single-pool upstream data failed validation: {exc}",
         ) from None
 
+    if expected_pool_address is not None and pool.pool_address != expected_pool_address:
+        raise TailGuardDataError(
+            code="UPSTREAM_BAD_DATA",
+            http_status=503,
+            message="Upstream pool address does not match requested pool_address.",
+        )
+
     return PoolDetailResult(pool=pool, source=source)
 
 
@@ -407,11 +415,15 @@ def parse_ohlcv_page_payload(
     payload: Any,
     *,
     today_utc: date,
+    cutoff_day: date | None = None,
 ) -> tuple[list[Candle], int | None, int]:
-    """Parse one `/ohlcv/day` response page and strictly exclude incomplete (`>= today_utc`) bars.
+    """Parse one `/ohlcv/day` response page and strictly exclude bars `>= effective_cutoff`.
 
+    Filters by UTC date cutoff BEFORE validating OHLCV prices/volume so in-progress
+    or out-of-window bars never trigger or leak into validation/signals.
     Returns `(completed_candles, earliest_raw_timestamp_s, raw_row_count)`.
-    Raises `TailGuardDataError(UPSTREAM_BAD_DATA, 503)` on malformed structure or non-finite/invalid OHLCV.
+    Raises `TailGuardDataError(UPSTREAM_BAD_DATA, 503)` on malformed structure, out-of-range
+    epoch timestamps, or non-finite/invalid OHLCV on historical bars.
     """
     if not isinstance(payload, Mapping):
         raise TailGuardDataError(
@@ -438,6 +450,7 @@ def parse_ohlcv_page_payload(
     if not raw_list:
         return [], None, 0
 
+    effective_cutoff = min(today_utc, cutoff_day) if cutoff_day is not None else today_utc
     completed: list[Candle] = []
     earliest_ts: int | None = None
 
@@ -462,10 +475,21 @@ def parse_ohlcv_page_payload(
                 message=f"Daily OHLCV timestamp {raw_ts} is not aligned to 00:00:00 UTC.",
             )
 
+        try:
+            bar_day = datetime.fromtimestamp(raw_ts, tz=UTC).date()
+        except (OverflowError, OSError, ValueError):
+            raise TailGuardDataError(
+                code="UPSTREAM_BAD_DATA",
+                http_status=503,
+                message="Daily OHLCV timestamp exceeds valid UTC date range.",
+            ) from None
+
         if earliest_ts is None or raw_ts < earliest_ts:
             earliest_ts = raw_ts
 
-        bar_day = datetime.fromtimestamp(raw_ts, tz=UTC).date()
+        # Filter by UTC cutoff BEFORE validating or reading OHLCV numeric values.
+        if bar_day >= effective_cutoff:
+            continue
 
         try:
             open_usd = parse_finite_decimal(raw_o, "open")
@@ -487,10 +511,6 @@ def parse_ohlcv_page_payload(
                 http_status=503,
                 message=f"Invalid OHLCV candle on {bar_day.isoformat()}: {exc}",
             ) from None
-
-        # Strictly strip in-progress UTC today (or any future) candle!
-        if bar_day >= today_utc:
-            continue
 
         completed.append(candle)
 

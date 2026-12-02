@@ -57,6 +57,8 @@ class DataSettings(BaseModel):
     network_id: Literal["solana"] = "solana"
     api_tier: str = "analyst"
     api_key: SecretStr | None = Field(default=None, exclude=True, repr=False)
+    primary_api_key: SecretStr | None = Field(default=None, exclude=True, repr=False)
+    fallback_api_key: SecretStr | None = Field(default=None, exclude=True, repr=False)
     key_source: Literal["COINGECKO_API_KEY", "COINGECKO_PRO_API_KEY", "none"] = "none"
     fixture_dir: Path = DEFAULT_FIXTURE_DIR
 
@@ -69,6 +71,7 @@ class DataSettings(BaseModel):
     snapshot_ttl_s: float = Field(default=30.0, gt=0.0)
     snapshot_max_stale_s: float = Field(default=300.0, gt=0.0)
     risk_max_snapshot_age_s: float = Field(default=120.0, gt=0.0)
+    recent_ohlcv_ttl_s: float = Field(default=900.0, gt=0.0)
     ohlcv_ttl_s: float = Field(default=86400.0, gt=0.0)
     networks_ttl_s: float = Field(default=86400.0, gt=0.0)
 
@@ -82,6 +85,16 @@ class DataSettings(BaseModel):
         if self.api_key is None:
             return None
         return self.api_key.get_secret_value()
+
+    def get_known_secrets(self) -> tuple[str, ...]:
+        """Return all distinct non-empty credentials held in this settings instance."""
+        seen: list[str] = []
+        for holder in (self.api_key, self.primary_api_key, self.fallback_api_key):
+            if holder is not None:
+                val = holder.get_secret_value()
+                if val and val not in seen:
+                    seen.append(val)
+        return tuple(seen)
 
     def require_live_api_key(self) -> str:
         """Return the live API key or fail closed with 503 UPSTREAM_NOT_CONFIGURED."""
@@ -189,6 +202,8 @@ class DataSettings(BaseModel):
             data_mode=raw_mode,  # type: ignore[arg-type]
             api_tier=api_tier,
             api_key=SecretStr(selected_key) if selected_key is not None else None,
+            primary_api_key=SecretStr(primary_key) if primary_key is not None else None,
+            fallback_api_key=SecretStr(fallback_key) if fallback_key is not None else None,
             key_source=key_source,
             fixture_dir=resolved_fixture_dir,
             **overrides,  # type: ignore[arg-type]

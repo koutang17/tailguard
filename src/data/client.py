@@ -17,7 +17,7 @@ import httpx
 
 from src.config import COINGECKO_PRO_BASE_URL, SOLANA_NETWORK_ID, DataSettings
 from src.data.cache import CacheKey, ModeIsolatedCache
-from src.data.errors import SecretRedactingFilter, TailGuardDataError
+from src.data.errors import SecretRedactingFilter, TailGuardDataError, contains_secret_or_fragment
 from src.data.fixture import FixtureDataSource
 from src.data.parser import (
     parse_networks_payload,
@@ -119,6 +119,22 @@ def _validate_solana_param(value: Any, field_name: str) -> str:
         ) from None
 
 
+def _payload_contains_secret(value: Any, secrets: tuple[str, ...]) -> bool:
+    """Recursively check parsed JSON strings for any credential or recognizable fragment."""
+    if not secrets:
+        return False
+    if isinstance(value, str):
+        return contains_secret_or_fragment(value, secrets)
+    if isinstance(value, Mapping):
+        return any(
+            _payload_contains_secret(k, secrets) or _payload_contains_secret(v, secrets)
+            for k, v in value.items()
+        )
+    if isinstance(value, (list, tuple)):
+        return any(_payload_contains_secret(item, secrets) for item in value)
+    return False
+
+
 class CoinGeckoAnalystClient:
     """Async CoinGecko Analyst Solana data client supporting `live` and `fixture` modes."""
 
@@ -143,8 +159,8 @@ class CoinGeckoAnalystClient:
             lambda base: random.uniform(0.0, 0.25 * base)
         )
 
-        # Install zero-leakage log filter bound to this client's configured secret.
-        self._log_filter = SecretRedactingFilter(self.settings.get_secret_api_key)
+        # Install zero-leakage log filter bound to all configured secrets (primary + fallback).
+        self._log_filter = SecretRedactingFilter(self.settings.get_known_secrets)
         logger.addFilter(self._log_filter)
 
         self.cache: ModeIsolatedCache = cache or ModeIsolatedCache(clock_fn=self._clock_fn)
@@ -229,8 +245,8 @@ class CoinGeckoAnalystClient:
             snapshot_age_s=age_s,
         )
 
-    def _secrets_tuple(self) -> tuple[str | None, ...]:
-        return (self.settings.get_secret_api_key(),)
+    def _secrets_tuple(self) -> tuple[str, ...]:
+        return self.settings.get_known_secrets()
 
     def _map_http_error_response(self, response: httpx.Response) -> TailGuardDataError:
         status = response.status_code
@@ -325,6 +341,14 @@ class CoinGeckoAnalystClient:
                         headers=headers,
                         extensions={"trace": _scrub_http_trace},
                     )
+                except (UnicodeError, httpx.LocalProtocolError):
+                    self._last_live_reachable = False
+                    raise TailGuardDataError(
+                        code="UPSTREAM_AUTH",
+                        http_status=503,
+                        message="Invalid or non-ASCII upstream authentication header.",
+                        secrets_to_redact=secrets,
+                    ) from None
                 except httpx.TimeoutException:
                     self._last_live_reachable = False
                     last_error = TailGuardDataError(
@@ -348,12 +372,26 @@ class CoinGeckoAnalystClient:
                 else:
                     if response.status_code == 200:
                         self._last_live_reachable = True
+                        if contains_secret_or_fragment(response.text, secrets):
+                            raise TailGuardDataError(
+                                code="UPSTREAM_BAD_DATA",
+                                http_status=503,
+                                message="Upstream payload rejected due to credential reflection.",
+                                secrets_to_redact=secrets,
+                            )
                         parsed = _strict_json_loads(response.text)
                         if not isinstance(parsed, dict):
                             raise TailGuardDataError(
                                 code="UPSTREAM_BAD_DATA",
                                 http_status=503,
                                 message="Upstream top-level JSON payload must be an object.",
+                                secrets_to_redact=secrets,
+                            )
+                        if _payload_contains_secret(parsed, secrets):
+                            raise TailGuardDataError(
+                                code="UPSTREAM_BAD_DATA",
+                                http_status=503,
+                                message="Upstream payload rejected due to credential reflection.",
                                 secrets_to_redact=secrets,
                             )
                         return parsed
@@ -409,17 +447,20 @@ class CoinGeckoAnalystClient:
         ttl_s: float,
         max_stale_s: float | None = None,
         allow_stale_on_error: bool = True,
+        apply_snapshot_age_gate: bool = True,
     ) -> tuple[dict[str, Any], SourceMeta]:
         """Fetch raw JSON payload through mode-isolated single-flight cache."""
         self._ensure_ready_for_mode()
-        secret = self.settings.get_secret_api_key()
-        if secret and (
-            secret in path
-            or any(secret in key or secret in str(value) for key, value in (params or {}).items())
+        secrets = self._secrets_tuple()
+        if contains_secret_or_fragment(path, secrets) or any(
+            contains_secret_or_fragment(str(key), secrets)
+            or contains_secret_or_fragment(str(value), secrets)
+            for key, value in (params or {}).items()
+            if value is not None
         ):
             raise TailGuardDataError(
                 code="VALIDATION_ERROR",
-                message="Request parameters cannot contain the configured credential.",
+                message="Request parameters cannot contain configured credentials.",
             )
         try:
             cache_key = CacheKey.build(
@@ -448,7 +489,8 @@ class CoinGeckoAnalystClient:
             provider="coingecko",
             mode=self.settings.data_mode,
             fetched_at_utc=meta.fetched_at_utc,
-            stale=meta.stale_fallback or (meta.age_s > self.settings.risk_max_snapshot_age_s),
+            stale=meta.stale_fallback
+            or (apply_snapshot_age_gate and meta.age_s > self.settings.risk_max_snapshot_age_s),
             snapshot_age_s=meta.age_s,
         )
         return payload, source
@@ -465,6 +507,7 @@ class CoinGeckoAnalystClient:
             ttl_s=self.settings.networks_ttl_s,
             max_stale_s=self.settings.networks_ttl_s,
             allow_stale_on_error=False,
+            apply_snapshot_age_gate=False,
         )
         return parse_networks_payload(payload, source=source)
 
@@ -480,7 +523,7 @@ class CoinGeckoAnalystClient:
             raise TailGuardDataError(
                 code="VALIDATION_ERROR",
                 http_status=422,
-                message=f"Unsupported pool sort order: {sort!r}.",
+                message="Unsupported pool sort order.",
             )
         payload, source = await self._fetch_cached_json(
             f"/onchain/networks/{SOLANA_NETWORK_ID}/pools",
@@ -592,7 +635,7 @@ class CoinGeckoAnalystClient:
         raise TailGuardDataError(
             code="VALIDATION_ERROR",
             http_status=422,
-            message=f"Unsupported scan view: {view!r}.",
+            message="Unsupported scan view; expected 'top', 'new', 'search', or 'mint'.",
         )
 
     async def get_pool(
@@ -615,7 +658,12 @@ class CoinGeckoAnalystClient:
             max_stale_s=self.settings.snapshot_max_stale_s,
             allow_stale_on_error=True,
         )
-        detail = parse_single_pool_payload(payload, source=source, selected_mint=valid_mint)
+        detail = parse_single_pool_payload(
+            payload,
+            source=source,
+            selected_mint=valid_mint,
+            expected_pool_address=valid_pool,
+        )
         return detail.with_evaluated_age(self.now_utc(), mark_stale=source.stale)
 
     async def get_daily_ohlcv(
@@ -671,22 +719,27 @@ class CoinGeckoAnalystClient:
                     message="Requested OHLCV date range cannot exceed 730 days.",
                 )
 
-        if token_side is not None:
-            if token_side not in ("base", "quote"):
-                raise TailGuardDataError(
-                    code="VALIDATION_ERROR",
-                    http_status=422,
-                    message=f"Invalid token_side={token_side!r}; expected 'base' or 'quote'.",
-                )
-            resolved_side: TokenSide = token_side
-        else:
-            pool_detail = await self.get_pool(valid_pool, selected_mint=valid_mint)
-            resolved_side = pool_detail.pool.selected_side
+        if token_side is not None and token_side not in ("base", "quote"):
+            raise TailGuardDataError(
+                code="VALIDATION_ERROR",
+                http_status=422,
+                message="Invalid token_side; expected 'base' or 'quote'.",
+            )
+
+        pool_detail = await self.get_pool(valid_pool, selected_mint=valid_mint)
+        resolved_side: TokenSide = pool_detail.pool.selected_side
+        if token_side is not None and token_side != resolved_side:
+            raise TailGuardDataError(
+                code="MINT_MISMATCH",
+                http_status=422,
+                message="Requested token_side does not match selected_mint side in the pool.",
+            )
 
         today_midnight_ts = int(
             datetime(today_utc.year, today_utc.month, today_utc.day, tzinfo=UTC).timestamp()
         )
         max_completed_cutoff_ts = today_midnight_ts - 1
+        recent_day_start_ts = today_midnight_ts - 86400
 
         if end_date is not None:
             end_midnight_ts = int(
@@ -705,6 +758,12 @@ class CoinGeckoAnalystClient:
             if cursor_before_ts <= 0:
                 break
 
+            page_ttl_s = (
+                self.settings.recent_ohlcv_ttl_s
+                if cursor_before_ts >= recent_day_start_ts
+                else self.settings.ohlcv_ttl_s
+            )
+
             payload, page_source = await self._fetch_cached_json(
                 f"/onchain/networks/{SOLANA_NETWORK_ID}/pools/{valid_pool}/ohlcv/day",
                 params={
@@ -715,9 +774,10 @@ class CoinGeckoAnalystClient:
                     "before_timestamp": cursor_before_ts,
                     "include_empty_intervals": "false",
                 },
-                ttl_s=self.settings.ohlcv_ttl_s,
+                ttl_s=page_ttl_s,
                 max_stale_s=self.settings.ohlcv_ttl_s * 7,
                 allow_stale_on_error=True,
+                apply_snapshot_age_gate=False,
             )
 
             if earliest_fetched_at is None or page_source.fetched_at_utc < earliest_fetched_at:
@@ -728,6 +788,7 @@ class CoinGeckoAnalystClient:
             page_candles, earliest_ts, raw_count = parse_ohlcv_page_payload(
                 payload,
                 today_utc=today_utc,
+                cutoff_day=end_date,
             )
 
             for candle in page_candles:
