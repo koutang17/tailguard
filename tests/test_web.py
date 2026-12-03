@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from datetime import date
 import json
 import re
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
 
 from src.api.app import create_app
@@ -180,6 +182,187 @@ def test_web_attribution_dom_wiring_xss_safety_and_no_external_deps() -> None:
     assert "Math.floor(v * 100)" in js_text
     assert "cap < 0.01" in js_text
     assert "if (floored > cap) return;" in js_text
+
+
+def test_web_lt09_forms_charts_status_attribution_and_api_surface() -> None:
+    html = (WEB_DIR / "index.html").read_text(encoding="utf-8")
+    js = (WEB_DIR / "app.js").read_text(encoding="utf-8")
+    start = html.index('id="panel-backtest"')
+    end = html.index("</main>", start)
+    panels = html[start:end]
+    inspector = _DomInspector()
+    inspector.feed(panels)
+
+    assert "LT-09 占位" not in panels
+    assert {
+        "bt-form", "bt-inherit", "bt-submit", "bt-cancel", "bt-reset", "bt-state", "bt-error",
+        "bt-equity-svg", "bt-point-detail", "bt-metrics-body", "bt-execution-summary", "bt-folds-body",
+        "rwa-form", "rwa-asset", "rwa-tail", "rwa-submit", "rwa-cancel", "rwa-error",
+        "rwa-sides", "rwa-side-template", "rwa-side-error-template", "rwa-bars-svg",
+    } <= inspector.ids
+    assert 'id="bt-equity-svg" viewBox="0 0 840 310" tabindex="0"' in panels
+    assert "全期最大回撤" in panels
+    assert "COOLDOWN 冷却" in panels and "BANKRUPT 破产" in panels
+    assert "测试末日（含）" in panels and "结束日 UTC（不含）" in panels
+    bt_form = panels[panels.index('id="bt-form"') : panels.index("</form>")]
+    assert set(re.findall(r'\bname="([^"]+)"', bt_form)) == {
+        "pool_address", "selected_mint", "start_date", "end_date", "initial_capital_usd",
+        "train_bars", "test_bars", "spread_bps", "fee_bps",
+    }
+    assert {
+        "https://www.coingecko.com/en/api", "https://www.geckoterminal.com"
+    } == {href for href, _text in inspector.links}
+    for attr_text in ("Data by Coingecko API", "On-chain data powered by GeckoTerminal"):
+        assert sum(text == attr_text for _href, text in inspector.links) >= 10
+        for region in (
+            "bt-state", "bt-error", "bt-equity-svg", "bt-metrics-body", "bt-folds-body",
+            "rwa-error", "rwa-bars-svg", "rwa-side-template", "rwa-side-error-template",
+        ):
+            marker = panels.index(f'id="{region}"')
+            last = panels.rfind(">", 0, marker) + 1
+            assert attr_text in panels[max(0, last - 1200) : marker + 1700], region
+
+    assert set(re.findall(r'"(/api/[a-zA-Z/?-]+)"', js)) == {
+        "/api/health", "/api/pools?", "/api/pools/", "/api/risk/quote",
+        "/api/backtests/walk-forward",
+    }
+    assert "initial_equity_usd" not in js
+    assert "state.backtestController !== controller" in js
+    assert "state.comparisonController !== controller" in js
+    assert 'setAttribute("aria-busy"' in js
+    assert "result.source.stale" in js and "STALE_DATA" in js
+    assert "不可定义" in js
+    assert "流动性对照" in js
+    assert "retry_after_s: remote.retry_after_s" in js
+    assert "message: WALK_ERRORS[code]" in js
+    assert "baseline_planned_position_usd" in js and "guard_planned_position_usd" in js
+    assert "baseline_extrapolated" in js and "test_end" in js
+    assert "point.excess_total_return" in js and "point.guard_state" in js
+    assert "metrics.baseline.max_drawdown" in js and "metrics.guard.max_drawdown" in js
+
+
+def test_web_lt09_late_fixture_health_preserves_submitted_dates_on_both_panels() -> None:
+    js = (WEB_DIR / "app.js").read_text(encoding="utf-8")
+    date_setter = js.split("  function setRunDates(", 1)[1].split("  function readWalkParams(", 1)[0]
+    health = js.split("  async function loadHealth()", 1)[1].split("  function applyPoolDisplayFilters(", 1)[0]
+    walk = js.split("  async function runBacktest()", 1)[1].split("  function svgLabel(", 1)[0]
+    compare = js.split("  async function runComparison()", 1)[1].split("  function init()", 1)[0]
+    adopt = js.split("  function adoptComparison(", 1)[1].split("  async function runComparisonSide(", 1)[0]
+    reset = js.split("  function resetWalk()", 1)[1].split("  async function runBacktest()", 1)[0]
+
+    # The shared preset setter checks the submitted/edited pair before any
+    # defaultValue or value write, even after the request has completed.
+    guard = "state.datesCommitted[prefix]"
+    assert date_setter.index("if (!force &&") < date_setter.index(guard)
+    assert date_setter.index(guard) < date_setter.index("startInput.defaultValue = start;")
+    assert "startInput.value !== startInput.defaultValue" in date_setter
+    assert "endInput.value !== endInput.defaultValue" in date_setter
+    assert 'setRunDates("bt");' in health and 'setRunDates("rwa");' in health
+    assert walk.index("state.datesCommitted.bt = true;") < walk.index("await postMarketData")
+    assert compare.index("state.datesCommitted.rwa = true;") < compare.index("await discoverComparison")
+    assert adopt.index("state.datesCommitted.bt = true;") < adopt.index('$("bt-start").value =')
+    assert "state.datesCommitted.bt = false;" in reset and 'setRunDates("bt", true);' in reset
+
+
+def _strict_web_json(response: Any) -> dict[str, Any]:
+    def reject(token: str) -> Any:
+        raise AssertionError(f"Unexpected JSON token {token!r}.")
+
+    return json.loads(response.text, parse_constant=reject)
+
+
+@pytest.mark.parametrize(
+    ("symbol", "pool_key", "mint_key"),
+    [
+        ("TGMICRO", "THIN_MICRO_USDC", "TGMICRO"),
+        ("NVDAx", "MID_NVDAX_USDC_ORCA", "NVDAX_PRIMARY"),
+        ("SPYx", "RWA_SPYX_USDC", "SPYX_RWA"),
+        ("GAPPY", "DIRTY_GAPPY_ZEROVOL", "GAPPY"),
+    ],
+)
+def test_web_lt09_fixture_comparison_requests_use_real_risk_and_walk_contracts(
+    symbol: str,
+    pool_key: str,
+    mint_key: str,
+    frozen_clock: FrozenClock,
+    fixture_manifest: dict[str, Any],
+) -> None:
+    app = create_app(
+        settings=DataSettings.from_env({"DATA_MODE": "fixture"}, load_dotenv_file=False),
+        clock_fn=frozen_clock.now_utc,
+    )
+    target = {
+        "pool_address": fixture_manifest["pools"][pool_key],
+        "selected_mint": fixture_manifest["mints"][mint_key],
+    }
+    with TestClient(app) as client:
+        scan_response = client.get("/api/pools", params={"view": "search", "query": symbol})
+        assert scan_response.status_code == 200
+        scan = _strict_web_json(scan_response)
+        pool = next(item for item in scan["items"] if item["pool_address"] == target["pool_address"])
+        assert target["selected_mint"] in (pool["base"]["mint"], pool["quote"]["mint"])
+
+        quote_response = client.post("/api/risk/quote", json={
+            **target, "capital_usd": "10000", "proposed_usd": "500",
+            "spread_bps": "50", "fee_bps_override": "30",
+        })
+        walk_response = client.post("/api/backtests/walk-forward", json={
+            **target, "start_date": "2026-08-01", "end_date": "2026-12-02",
+            "initial_capital_usd": "10000", "train_bars": 30, "test_bars": 20,
+            "spread_bps": "50", "fee_bps": "30",
+        })
+        assert quote_response.status_code == walk_response.status_code == 200
+        quote, walk = _strict_web_json(quote_response), _strict_web_json(walk_response)
+
+    for result in (scan, quote, walk):
+        assert result["source"]["mode"] == "fixture"
+        assert result["source"]["attribution"] == "Data by Coingecko API"
+    assert quote["assumptions"]["fee_source"] == "override"
+    assert walk["assumptions"]["fee_source"] == "backtest_assumption"
+    assert quote["assumptions"]["fee_bps"] == walk["assumptions"]["fee_bps"] == "30"
+    assert quote["assumptions"]["spread_bps"] == walk["assumptions"]["spread_bps"] == "50"
+    assert isinstance(quote["recommended_usd"], str)
+    assert isinstance(quote["hard_limits_usd"]["kelly"], str)
+    assert isinstance(walk["baseline_depth_check"]["threshold_met"], bool)
+    assert len(walk["points"]) == (date(2026, 12, 2) - date(2026, 8, 1)).days
+    assert [fold["n_test_days"] for fold in walk["folds"]] == [20, 20, 20, 20, 20, 20, 3]
+    assert walk["points"][0]["day_utc"] == "2026-08-01"
+    assert walk["points"][-1]["day_utc"] == "2026-12-01"
+    for point in walk["points"]:
+        assert isinstance(point["baseline_planned_position_usd"], str)
+        assert isinstance(point["guard_planned_position_usd"], str)
+        assert point["guard_state"] in {"ACTIVE", "COOLDOWN", "BANKRUPT"}
+    if symbol == "GAPPY":
+        assert quote["status"] == "NO_VOLUME" and quote["recommended_usd"] == "0"
+        assert walk["counts"]["no_candle_days"] > 0
+        assert walk["counts"]["zero_volume_days"] > 0
+        assert any(fold["train_start"] is None and fold["train_end"] is None for fold in walk["folds"])
+    if symbol == "TGMICRO":
+        assert "OUTSIDE_IMPACT_DOMAIN" in quote["data_flags"]
+
+
+def test_web_lt09_walk_422_and_404_keep_structured_error_contract(
+    frozen_clock: FrozenClock, fixture_manifest: dict[str, Any]
+) -> None:
+    app = create_app(
+        settings=DataSettings.from_env({"DATA_MODE": "fixture"}, load_dotenv_file=False),
+        clock_fn=frozen_clock.now_utc,
+    )
+    payload = {
+        "pool_address": fixture_manifest["pools"]["RWA_SPYX_USDC"],
+        "selected_mint": fixture_manifest["mints"]["SPYX_RWA"],
+        "start_date": "2026-08-01", "end_date": "2026-12-02", "initial_capital_usd": "10000",
+        "train_bars": 30, "test_bars": 20,
+    }
+    with TestClient(app) as client:
+        short = client.post("/api/backtests/walk-forward", json={**payload, "start_date": "2026-12-01"})
+        missing = client.post("/api/backtests/walk-forward", json={**payload, "pool_address": "A" * 32})
+    for response, status, code in [(short, 422, "INSUFFICIENT_HISTORY"), (missing, 404, "POOL_NOT_FOUND")]:
+        assert response.status_code == status
+        body = _strict_web_json(response)
+        assert set(body) == {"error"}
+        assert set(body["error"]) == {"code", "message", "retry_after_s"}
+        assert body["error"]["code"] == code
 
 
 def test_web_e2e_health_scan_detail_risk_and_error_paths(

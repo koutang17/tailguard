@@ -300,7 +300,7 @@
         </section>
       </section>
 
-      <!-- TAB 2: WALK-FORWARD & HWM PLACEHOLDER (LT-09) -->
+      <!-- TAB 2: WALK-FORWARD & HWM -->
       <section id="panel-backtest" class="tg-panel hidden" role="tabpanel" aria-labelledby="tab-btn-backtest" hidden>
         <div class="tg-panel-head">
           <div>
@@ -311,25 +311,99 @@
               <a href="https://www.geckoterminal.com" target="_blank" rel="noopener noreferrer">On-chain data powered by GeckoTerminal</a>
             </p>
           </div>
-          <span class="tg-badge tg-badge-neutral">LT-09 占位</span>
         </div>
 
-        <div id="lt09-backtest-mount" class="tg-card tg-placeholder">
-          <h3>Walk-Forward 因果回测与 HWM 冷却台（LT-09 待接入）</h3>
-          <p>将在 LT-09 接入 <code>POST /api/backtests/walk-forward</code> 双策略逐日净值曲线、20 日 UTC 折叠区间、基准外推核验与 HWM 冷却状态表。</p>
-          <dl class="tg-kv">
-            <dt>已选 Pool Address</dt><dd id="bt-hook-pool" class="tg-mono tg-break">—</dd>
-            <dt>已选 Selected Mint</dt><dd id="bt-hook-mint" class="tg-mono tg-break">—</dd>
-          </dl>
-          <p class="tg-attribution">
-            <a href="https://www.coingecko.com/en/api" target="_blank" rel="noopener noreferrer">Data by Coingecko API</a>
-            <span class="tg-sep">|</span>
-            <a href="https://www.geckoterminal.com" target="_blank" rel="noopener noreferrer">On-chain data powered by GeckoTerminal</a>
-          </p>
+        <div id="lt09-backtest-mount" class="tg-module">
+          <form id="bt-form" class="tg-run-form" novalidate>
+            <label class="tg-field tg-field-grow"><span>Pool Address</span><input id="bt-hook-pool" name="pool_address" type="text" class="tg-mono" autocomplete="off" required /></label>
+            <label class="tg-field tg-field-grow"><span>Selected Mint</span><input id="bt-hook-mint" name="selected_mint" type="text" class="tg-mono" autocomplete="off" required /></label>
+            <button id="bt-inherit" type="button" class="tg-btn">继承扫描标的</button>
+            <label class="tg-field"><span>样本外开始日 UTC（含）</span><input id="bt-start" name="start_date" type="date" required /></label>
+            <label class="tg-field"><span>样本外结束日 UTC（不含）</span><input id="bt-end" name="end_date" type="date" required /></label>
+            <label class="tg-field"><span>初始本金 USD</span><input id="bt-capital" name="initial_capital_usd" type="text" inputmode="decimal" value="10000" required /></label>
+            <label class="tg-field"><span>训练 K 数</span><input id="bt-train" name="train_bars" type="number" min="30" max="180" value="60" required /></label>
+            <label class="tg-field"><span>每折测试日</span><input id="bt-test" name="test_bars" type="number" min="5" max="60" value="20" required /></label>
+            <label class="tg-field"><span>历史单边费率 bps</span><input id="bt-fee" name="fee_bps" type="text" inputmode="decimal" value="30" required /></label>
+            <label class="tg-field"><span>往返点差 bps</span><input id="bt-spread" name="spread_bps" type="text" inputmode="decimal" value="50" required /></label>
+            <div class="tg-run-actions">
+              <button id="bt-submit" type="submit" class="tg-btn tg-btn-primary">运行回测</button>
+              <button id="bt-cancel" type="button" class="tg-btn" disabled>取消</button>
+              <button id="bt-reset" type="button" class="tg-btn">重置</button>
+            </div>
+          </form>
+          <div id="bt-state" class="tg-card">
+            <p id="bt-state-message" role="status">选择池子和 mint 后运行回测。</p>
+            <p id="bt-source" class="tg-note tg-mono"></p>
+            <p class="tg-attribution">
+              <a href="https://www.coingecko.com/en/api" target="_blank" rel="noopener noreferrer">Data by Coingecko API</a>
+              <span class="tg-sep">|</span>
+              <a href="https://www.geckoterminal.com" target="_blank" rel="noopener noreferrer">On-chain data powered by GeckoTerminal</a>
+            </p>
+          </div>
+          <div id="bt-error" class="tg-alert tg-alert-error hidden" role="alert">
+            <div class="tg-alert-body">
+              <strong id="bt-error-code" class="tg-mono"></strong><span id="bt-error-msg"></span><span id="bt-error-retry" class="tg-mono"></span>
+            </div>
+            <p class="tg-attribution">
+              <a href="https://www.coingecko.com/en/api" target="_blank" rel="noopener noreferrer">Data by Coingecko API</a>
+              <span class="tg-sep">|</span>
+              <a href="https://www.geckoterminal.com" target="_blank" rel="noopener noreferrer">On-chain data powered by GeckoTerminal</a>
+            </p>
+          </div>
+          <div id="bt-results" class="tg-module hidden">
+            <figure class="tg-card tg-chart-card">
+              <figcaption>
+                <h3>逐日净值 · USD</h3>
+                <p class="tg-attribution">
+                  <a href="https://www.coingecko.com/en/api" target="_blank" rel="noopener noreferrer">Data by Coingecko API</a>
+                  <span class="tg-sep">|</span>
+                  <a href="https://www.geckoterminal.com" target="_blank" rel="noopener noreferrer">On-chain data powered by GeckoTerminal</a>
+                </p>
+              </figcaption>
+              <p class="tg-chart-legend"><span class="tg-line-base">基准</span><span class="tg-line-guard">TailGuard</span><span>短竖线标示缺 K，时间带标示 HWM 状态</span></p>
+              <p class="tg-chart-legend"><span class="tg-state-active">ACTIVE 运行</span><span class="tg-state-cooldown">COOLDOWN 冷却</span><span class="tg-state-bankrupt">BANKRUPT 破产</span></p>
+              <p class="tg-note" id="bt-chart-help">移到曲线上查看单日数据。键盘聚焦后用 ←/→、Home 或 End 切换日期。</p>
+              <div class="tg-chart-scroll">
+                <svg id="bt-equity-svg" viewBox="0 0 840 310" tabindex="0" role="group" aria-label="逐日双策略净值与 HWM 时间带" aria-describedby="bt-chart-help"></svg>
+              </div>
+              <p id="bt-point-detail" class="tg-chart-detail tg-mono" aria-live="polite">—</p>
+            </figure>
+            <div class="tg-card tg-table-card">
+              <h3>策略与执行摘要</h3>
+              <p class="tg-attribution">
+                <a href="https://www.coingecko.com/en/api" target="_blank" rel="noopener noreferrer">Data by Coingecko API</a>
+                <span class="tg-sep">|</span>
+                <a href="https://www.geckoterminal.com" target="_blank" rel="noopener noreferrer">On-chain data powered by GeckoTerminal</a>
+              </p>
+              <div class="tg-table-wrap">
+                <table class="tg-table">
+                  <thead><tr><th>指标</th><th>基准</th><th>TailGuard</th></tr></thead>
+                  <tbody id="bt-metrics-body"></tbody>
+                </table>
+              </div>
+              <dl id="bt-execution-summary" class="tg-kv"></dl>
+              <p id="bt-hwm-note" class="tg-note"></p>
+              <ul id="bt-warnings" class="tg-run-warnings"></ul>
+            </div>
+            <div class="tg-card tg-table-card">
+              <h3>逐折结果（UTC）</h3>
+              <p class="tg-attribution">
+                <a href="https://www.coingecko.com/en/api" target="_blank" rel="noopener noreferrer">Data by Coingecko API</a>
+                <span class="tg-sep">|</span>
+                <a href="https://www.geckoterminal.com" target="_blank" rel="noopener noreferrer">On-chain data powered by GeckoTerminal</a>
+              </p>
+              <div class="tg-table-wrap">
+                <table class="tg-table">
+                  <thead><tr><th>折</th><th>训练开始</th><th>训练结束</th><th>测试开始</th><th>测试末日（含）</th><th>天数</th><th>基准期末 USD</th><th>TailGuard 期末 USD</th><th>基准收益</th><th>TailGuard 收益</th><th>超额</th><th>基准成交额 USD</th><th>可用深度 USD</th><th>聚合 ≥20%</th></tr></thead>
+                  <tbody id="bt-folds-body"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
         </div>
       </section>
 
-      <!-- TAB 3: SOLANA RWA COMPARISON PLACEHOLDER (LT-09) -->
+      <!-- TAB 3: SOLANA RWA COMPARISON -->
       <section id="panel-rwa" class="tg-panel hidden" role="tabpanel" aria-labelledby="tab-btn-rwa" hidden>
         <div class="tg-panel-head">
           <div>
@@ -340,21 +414,90 @@
               <a href="https://www.geckoterminal.com" target="_blank" rel="noopener noreferrer">On-chain data powered by GeckoTerminal</a>
             </p>
           </div>
-          <span class="tg-badge tg-badge-neutral">LT-09 占位</span>
         </div>
 
-        <div id="lt09-rwa-mount" class="tg-card tg-placeholder">
-          <h3>Solana RWA 池与长尾池对比视图（LT-09 待接入）</h3>
-          <p>将在 LT-09 展示长尾代币池与高流动性蓝筹 / Solana RWA 对比池的流动性深度、冲击敏感度与回撤对比。</p>
-          <dl class="tg-kv">
-            <dt>当前主标 Pool</dt><dd id="rwa-hook-pool" class="tg-mono tg-break">—</dd>
-            <dt>当前主标 Mint</dt><dd id="rwa-hook-mint" class="tg-mono tg-break">—</dd>
-          </dl>
-          <p class="tg-attribution">
-            <a href="https://www.coingecko.com/en/api" target="_blank" rel="noopener noreferrer">Data by Coingecko API</a>
-            <span class="tg-sep">|</span>
-            <a href="https://www.geckoterminal.com" target="_blank" rel="noopener noreferrer">On-chain data powered by GeckoTerminal</a>
-          </p>
+        <div id="lt09-rwa-mount" class="tg-module">
+          <form id="rwa-form" class="tg-run-form" novalidate>
+            <label class="tg-field"><span>RWA 搜索词</span><select id="rwa-asset"><option>SPYx</option><option>NVDAx</option></select></label>
+            <label class="tg-field"><span>长尾搜索词</span><select id="rwa-tail"><option>TGMICRO</option><option>GAPPY</option></select></label>
+            <label class="tg-field"><span>初始本金 USD</span><input id="rwa-capital" type="text" inputmode="decimal" value="10000" required /></label>
+            <label class="tg-field"><span>拟单 USD</span><input id="rwa-proposed" type="text" inputmode="decimal" value="500" required /></label>
+            <label class="tg-field"><span>样本外开始日 UTC（含）</span><input id="rwa-start" type="date" required /></label>
+            <label class="tg-field"><span>样本外结束日 UTC（不含）</span><input id="rwa-end" type="date" required /></label>
+            <label class="tg-field"><span>训练 K 数</span><input id="rwa-train" type="number" min="30" max="180" value="30" required /></label>
+            <label class="tg-field"><span>每折测试日</span><input id="rwa-test" type="number" min="5" max="60" value="20" required /></label>
+            <label class="tg-field"><span>单边费率 bps</span><input id="rwa-fee" type="text" inputmode="decimal" value="30" required /></label>
+            <label class="tg-field"><span>往返点差 bps</span><input id="rwa-spread" type="text" inputmode="decimal" value="50" required /></label>
+            <div class="tg-run-actions">
+              <button id="rwa-submit" type="submit" class="tg-btn tg-btn-primary">运行对照</button>
+              <button id="rwa-cancel" type="button" class="tg-btn" disabled>取消</button>
+            </div>
+          </form>
+          <div class="tg-card">
+            <p id="rwa-state-message" role="status">用同一组参数运行两个池子。符号用于搜索，资产身份以 Pool 和 Mint 为准。</p>
+            <p class="tg-note">当前扫描标的 <span id="rwa-hook-pool" class="tg-mono tg-break">—</span> / <span id="rwa-hook-mint" class="tg-mono tg-break">—</span></p>
+            <p class="tg-attribution">
+              <a href="https://www.coingecko.com/en/api" target="_blank" rel="noopener noreferrer">Data by Coingecko API</a>
+              <span class="tg-sep">|</span>
+              <a href="https://www.geckoterminal.com" target="_blank" rel="noopener noreferrer">On-chain data powered by GeckoTerminal</a>
+            </p>
+          </div>
+          <div id="rwa-error" class="tg-alert tg-alert-error hidden" role="alert">
+            <div class="tg-alert-body">
+              <strong id="rwa-error-code" class="tg-mono"></strong><span id="rwa-error-msg"></span><span id="rwa-error-retry" class="tg-mono"></span>
+            </div>
+            <p class="tg-attribution">
+              <a href="https://www.coingecko.com/en/api" target="_blank" rel="noopener noreferrer">Data by Coingecko API</a>
+              <span class="tg-sep">|</span>
+              <a href="https://www.geckoterminal.com" target="_blank" rel="noopener noreferrer">On-chain data powered by GeckoTerminal</a>
+            </p>
+          </div>
+          <div id="rwa-sides" class="tg-compare-grid"></div>
+          <figure class="tg-card tg-chart-card">
+            <figcaption>
+              <h3>不同池子的全期最大回撤</h3>
+              <p class="tg-attribution">
+                <a href="https://www.coingecko.com/en/api" target="_blank" rel="noopener noreferrer">Data by Coingecko API</a>
+                <span class="tg-sep">|</span>
+                <a href="https://www.geckoterminal.com" target="_blank" rel="noopener noreferrer">On-chain data powered by GeckoTerminal</a>
+              </p>
+            </figcaption>
+            <p id="rwa-chart-state" class="tg-note">运行对照后显示各策略的后端最大回撤。</p>
+            <div class="tg-chart-scroll">
+              <svg id="rwa-bars-svg" viewBox="0 0 740 180" role="img" aria-label="双组基准与 TailGuard 最大回撤"></svg>
+            </div>
+          </figure>
+          <template id="rwa-side-template">
+            <article class="tg-card tg-compare-side">
+              <h3 data-side="title"></h3>
+              <p class="tg-attribution">
+                <a href="https://www.coingecko.com/en/api" target="_blank" rel="noopener noreferrer">Data by Coingecko API</a>
+                <span class="tg-sep">|</span>
+                <a href="https://www.geckoterminal.com" target="_blank" rel="noopener noreferrer">On-chain data powered by GeckoTerminal</a>
+              </p>
+              <p data-side="status" class="tg-note" role="status"></p>
+              <dl data-side="identity" class="tg-kv"></dl>
+              <div data-side="errors"></div>
+              <dl data-side="risk" class="tg-kv"></dl>
+              <dl data-side="backtest" class="tg-kv"></dl>
+              <div data-side="actions" class="tg-run-actions hidden">
+                <button data-side="scanner" type="button" class="tg-btn">在扫描中查看</button>
+                <button data-side="walk" type="button" class="tg-btn">在回测台查看</button>
+              </div>
+            </article>
+          </template>
+          <template id="rwa-side-error-template">
+            <div class="tg-alert tg-alert-error hidden" role="alert">
+              <div class="tg-alert-body">
+                <strong data-error="code" class="tg-mono"></strong><span data-error="msg"></span><span data-error="retry" class="tg-mono"></span>
+              </div>
+              <p class="tg-attribution">
+                <a href="https://www.coingecko.com/en/api" target="_blank" rel="noopener noreferrer">Data by Coingecko API</a>
+                <span class="tg-sep">|</span>
+                <a href="https://www.geckoterminal.com" target="_blank" rel="noopener noreferrer">On-chain data powered by GeckoTerminal</a>
+              </p>
+            </div>
+          </template>
         </div>
       </section>
     </main>

@@ -14,6 +14,11 @@
     scanController: null,
     detailController: null,
     riskController: null,
+    backtestController: null,
+    comparisonController: null,
+    datesCommitted: { bt: false, rwa: false },
+    chartKeyboard: null,
+    comparisonSides: [],
     retryTimers: {},
   };
 
@@ -186,6 +191,10 @@
           ? "未探测"
           : (data.provider_reachable ? "可达" : "不可达");
       $("fixture-banner").classList.toggle("hidden", data.mode !== "fixture");
+      if (data.mode === "fixture") {
+        setRunDates("bt");
+        setRunDates("rwa");
+      }
       updateFooterDataState();
     } catch (_err) {
       $("health-status").textContent = "不可用";
@@ -338,8 +347,11 @@
       $("risk-pool").value !== poolAddress || $("risk-mint").value !== selectedMint;
     $("risk-pool").value = poolAddress;
     $("risk-mint").value = selectedMint;
-    $("bt-hook-pool").textContent = poolAddress;
-    $("bt-hook-mint").textContent = selectedMint;
+    if ($("bt-hook-pool").value !== poolAddress || $("bt-hook-mint").value !== selectedMint) {
+      $("bt-hook-pool").value = poolAddress;
+      $("bt-hook-mint").value = selectedMint;
+      invalidateBacktest();
+    }
     $("rwa-hook-pool").textContent = poolAddress;
     $("rwa-hook-mint").textContent = selectedMint;
     if (changed) {
@@ -347,7 +359,7 @@
     }
   }
 
-  function renderPoolDetail(pool) {
+  function renderPoolDetail(pool, syncTargets = true) {
     state.selectedPool = pool;
     $("detail-pool-address").textContent = fmtScalar(pool.pool_address);
     $("detail-selected-mint").textContent = fmtScalar(pool.selected_mint);
@@ -376,11 +388,11 @@
     $("detail-use-base").disabled = false;
     $("detail-use-quote").disabled = false;
     $("detail-goto-risk").disabled = false;
-    syncSelectedTargets(pool.pool_address, pool.selected_mint);
+    if (syncTargets) syncSelectedTargets(pool.pool_address, pool.selected_mint);
     renderPoolTable();
   }
 
-  async function loadPoolDetail(poolAddress, selectedMint) {
+  async function loadPoolDetail(poolAddress, selectedMint, syncTargets = true) {
     hideError("detail");
     if (state.detailController) {
       state.detailController.abort();
@@ -398,7 +410,7 @@
     try {
       const data = await apiFetchJson(url, { signal: controller.signal });
       if (reqId !== state.detailSeq) return;
-      renderPoolDetail(data.pool);
+      renderPoolDetail(data.pool, syncTargets);
     } catch (err) {
       if (err && err.name === "AbortError") return;
       if (reqId !== state.detailSeq) return;
@@ -751,9 +763,747 @@
     }
   }
 
+  const WALK_PATH = "/api/backtests/walk-forward";
+  const QUOTE_PATH = "/api/risk/quote";
+  const DAY_MS = 86400000;
+  const POOL_ID = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+  const WALK_ERRORS = Object.freeze({
+    VALIDATION_ERROR: "请检查标的、金额、费率和 UTC 日期范围。",
+    POOL_NOT_FOUND: "找不到该池，或其历史暂不可用。",
+    MINT_MISMATCH: "所选 mint 不属于该池。",
+    INSUFFICIENT_HISTORY: "可用历史不足，请调整 UTC 区间或训练 K 数后重试。",
+    UPSTREAM_NOT_CONFIGURED: "实时数据服务未配置。",
+    UPSTREAM_AUTH: "实时数据鉴权失败。",
+    UPSTREAM_PLAN: "当前数据计划不支持此请求。",
+    UPSTREAM_RATE_LIMIT: "数据服务请求过多。",
+    UPSTREAM_UNAVAILABLE: "暂时无法连接数据服务。",
+    UPSTREAM_BAD_DATA: "数据服务返回的结果不完整或无法解析。",
+    INTERNAL_ERROR: "后台未能完成请求，请稍后重试。",
+  });
+  const HWM_STATUS = Object.freeze({
+    ACTIVE: "ACTIVE 运行",
+    COOLDOWN: "COOLDOWN 冷却",
+    BANKRUPT: "BANKRUPT 破产",
+  });
+
+  function runError(code, status) {
+    return { status: status, body: { error: { code: code } } };
+  }
+
+  function showRunError(channel, err) {
+    const remote = err && err.body && err.body.error || {};
+    const code = typeof remote.code === "string" && Object.hasOwn(WALK_ERRORS, remote.code)
+      ? remote.code : "UPSTREAM_UNAVAILABLE";
+    const status = err && Number.isInteger(err.status) && err.status >= 400 && err.status <= 599
+      ? err.status : 503;
+    showError(channel, status, {
+      error: { code: code, message: WALK_ERRORS[code], retry_after_s: remote.retry_after_s },
+    });
+  }
+
+  function postMarketData(path, payload, signal) {
+    return apiFetchJson(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+      signal: signal,
+    });
+  }
+
+  function moneyInput(id, lower, upper, allowZero) {
+    const raw = $(id).value.trim();
+    const value = Number(raw);
+    if (!/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(raw) || !Number.isFinite(value) ||
+        value < lower || value > upper || (!allowZero && value <= 0)) {
+      throw runError("VALIDATION_ERROR", 422);
+    }
+    return raw;
+  }
+
+  function countInput(id, minimum, maximum) {
+    const raw = $(id).value;
+    const value = Number(raw);
+    if (!/^\d+$/.test(raw) || !Number.isInteger(value) || value < minimum || value > maximum) {
+      throw runError("VALIDATION_ERROR", 422);
+    }
+    return value;
+  }
+
+  function setRunDates(prefix, force) {
+    const startInput = $(prefix + "-start");
+    const endInput = $(prefix + "-end");
+    // Late health detection may change presets only while the date pair is
+    // untouched. Preserve parameters already submitted or adopted by this panel.
+    if (!force && (
+      state.datesCommitted[prefix] || startInput.value !== startInput.defaultValue ||
+      endInput.value !== endInput.defaultValue
+    )) return;
+    const today = new Date().toISOString().slice(0, 10);
+    const fixtureEnd = today < "2026-12-02" ? today : "2026-12-02";
+    const end = state.mode === "fixture" ? fixtureEnd : today;
+    const start = state.mode === "fixture" && end > "2026-08-21"
+      ? "2026-08-01" : new Date(Date.parse(end) - 20 * DAY_MS).toISOString().slice(0, 10);
+    startInput.defaultValue = start;
+    endInput.defaultValue = end;
+    startInput.value = start;
+    endInput.value = end;
+  }
+
+  function readWalkParams(prefix) {
+    const start = $(prefix + "-start").value;
+    const end = $(prefix + "-end").value;
+    const days = (Date.parse(end) - Date.parse(start)) / DAY_MS;
+    const testBars = countInput(prefix + "-test", 5, 60);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(start) || !/^\d{4}-\d{2}-\d{2}$/.test(end) ||
+        !Number.isFinite(days) || days < testBars || days > 730 || end > new Date().toISOString().slice(0, 10)) {
+      throw runError("VALIDATION_ERROR", 422);
+    }
+    return {
+      start_date: start,
+      end_date: end,
+      initial_capital_usd: moneyInput(prefix + "-capital", 0, 1e9, false),
+      train_bars: countInput(prefix + "-train", 30, 180),
+      test_bars: testBars,
+      fee_bps: moneyInput(prefix + "-fee", 0, 1000, true),
+      spread_bps: moneyInput(prefix + "-spread", 0, 1000, true),
+    };
+  }
+
+  function readTarget(pool, mint) {
+    if (typeof pool !== "string" || typeof mint !== "string" || !POOL_ID.test(pool) || !POOL_ID.test(mint)) {
+      throw runError("VALIDATION_ERROR", 422);
+    }
+    return { pool_address: pool, selected_mint: mint };
+  }
+
+  function percent(value) {
+    const scaled = Number(value) * 100;
+    return value !== null && value !== undefined && Number.isFinite(scaled) ? scaled.toFixed(3) + "%" : "—";
+  }
+
+  function numberForChart(value) {
+    const scalar = fmtScalar(value);
+    const number = Number(scalar);
+    return Number.isFinite(number) && number >= 0 ? number : null;
+  }
+
+  function appendText(parent, tag, text, className) {
+    const child = document.createElement(tag);
+    if (className) child.className = className;
+    child.textContent = text;
+    parent.appendChild(child);
+    return child;
+  }
+
+  function appendValues(parent, rows) {
+    rows.forEach(function (row) {
+      appendText(parent, "dt", row[0]);
+      appendText(parent, "dd", row[1], "tg-mono tg-break");
+    });
+  }
+
+  function sourceText(source) {
+    if (!source) return "—";
+    const mode = source.mode === "fixture" ? "模拟数据 · FIXTURE" : source.mode === "live" ? "LIVE" : "—";
+    return mode + " · " + (source.stale ? "STALE" : "FRESH") + " · " + fmtScalar(source.fetched_at_utc);
+  }
+
+  function depthValue(depth) {
+    return depth && typeof depth.threshold_met === "boolean" ? (depth.threshold_met ? "是" : "否") : "—";
+  }
+
+  function backtestResultReady(result) {
+    if (!result || !Array.isArray(result.points) || result.points.length === 0 || !Array.isArray(result.folds) ||
+        !result.metrics || !result.metrics.baseline || !result.metrics.guard ||
+        !result.counts || !result.assumptions || !result.baseline_depth_check || !result.source) {
+      throw runError("UPSTREAM_BAD_DATA", 503);
+    }
+    return result;
+  }
+
+  function setWalkBusy(busy) {
+    $("bt-submit").disabled = busy;
+    $("bt-cancel").disabled = !busy;
+    $("bt-form").setAttribute("aria-busy", String(busy));
+  }
+
+  function clearWalkResult() {
+    $("bt-results").classList.add("hidden");
+    $("bt-source").textContent = "";
+    $("bt-source").classList.remove("tg-source-stale");
+    $("bt-point-detail").textContent = "—";
+    state.chartKeyboard = null;
+    ["bt-equity-svg", "bt-metrics-body", "bt-execution-summary", "bt-warnings", "bt-folds-body"].forEach(function (id) {
+      clearNode($(id));
+    });
+  }
+
+  function invalidateBacktest(message) {
+    if (state.backtestController) {
+      state.backtestController.abort();
+      state.backtestController = null;
+    }
+    setWalkBusy(false);
+    hideError("bt");
+    clearWalkResult();
+    $("bt-state-message").textContent = typeof message === "string" ? message : "参数已更新，可以运行回测。";
+  }
+
+  function inheritScanTarget() {
+    if (!state.selectedPool) {
+      invalidateBacktest("请先在扫描页打开池子详情，或手动填写 Pool 和 Mint。");
+      return;
+    }
+    syncSelectedTargets(state.selectedPool.pool_address, state.selectedPool.selected_mint);
+  }
+
+  function resetWalk() {
+    invalidateBacktest("已重置回测参数。");
+    state.datesCommitted.bt = false;
+    $("bt-form").reset();
+    setRunDates("bt", true);
+    if (state.selectedPool) inheritScanTarget();
+  }
+
+  async function runBacktest() {
+    if (state.backtestController) return;
+    invalidateBacktest("正在运行回测…");
+    let input;
+    try {
+      input = Object.freeze(Object.assign(
+        readTarget($("bt-hook-pool").value.trim(), $("bt-hook-mint").value.trim()), readWalkParams("bt")
+      ));
+    } catch (err) {
+      $("bt-state-message").textContent = "等待有效参数。";
+      showRunError("bt", err);
+      return;
+    }
+    const controller = new AbortController();
+    state.backtestController = controller;
+    state.datesCommitted.bt = true;
+    setWalkBusy(true);
+    try {
+      const result = await postMarketData(WALK_PATH, input, controller.signal);
+      if (state.backtestController !== controller) return;
+      renderWalkResult(backtestResultReady(result));
+    } catch (err) {
+      if (state.backtestController !== controller || err && err.name === "AbortError") return;
+      clearWalkResult();
+      $("bt-state-message").textContent = "回测失败，可调整设置后重试。";
+      showRunError("bt", err);
+    } finally {
+      if (state.backtestController === controller) {
+        state.backtestController = null;
+        setWalkBusy(false);
+      }
+    }
+  }
+
+  function svgLabel(svg, x, y, text, attrs) {
+    const label = createSvgEl("text", Object.assign({ x: x, y: y, class: "tg-graph-label" }, attrs));
+    label.textContent = text;
+    svg.appendChild(label);
+  }
+
+  function renderWalkChart(points) {
+    const svg = $("bt-equity-svg");
+    const values = points.map(function (point) {
+      return [numberForChart(point.baseline_equity_usd), numberForChart(point.guard_equity_usd)];
+    });
+    const peak = Math.max(1, ...values.flat().filter(function (value) { return value !== null; }));
+    const left = 108;
+    const right = 821;
+    const top = 18;
+    const bottom = 228;
+    const slot = (right - left) / points.length;
+    const x = function (index) { return left + (index + 0.5) * slot; };
+    const y = function (value) { return bottom - value / peak * (bottom - top); };
+
+    for (let tick = 0; tick <= 4; tick += 1) {
+      const amount = peak * (tick / 4);
+      const tickY = y(amount);
+      svg.appendChild(createSvgEl("line", { x1: left, y1: tickY, x2: right, y2: tickY, class: "tg-graph-grid" }));
+      svgLabel(svg, left - 9, tickY + 4, fmtUsd(amount), { "text-anchor": "end" });
+    }
+    svgLabel(svg, left, 287, fmtScalar(points[0].day_utc) + " UTC");
+    svgLabel(svg, right, 287, fmtScalar(points[points.length - 1].day_utc) + " UTC", { "text-anchor": "end" });
+
+    points.forEach(function (point, index) {
+      const stateName = Object.hasOwn(HWM_STATUS, point.guard_state) ? point.guard_state.toLowerCase() : "unknown";
+      svg.appendChild(createSvgEl("rect", {
+        x: left + index * slot, y: 246, width: slot, height: 15, class: "tg-band-" + stateName,
+      }));
+      if (point.skip_reason === "NO_CANDLE" || point.skip_reason === "INVALID_CANDLE") {
+        svg.appendChild(createSvgEl("line", {
+          x1: x(index), x2: x(index), y1: 230, y2: 241, class: "tg-gap-tick",
+        }));
+      }
+    });
+    ["base", "guard"].forEach(function (label, seriesIndex) {
+      let started = false;
+      const commands = values.map(function (pair, index) {
+        const value = pair[seriesIndex];
+        if (value === null) { started = false; return ""; }
+        const command = (started ? "L" : "M") + x(index) + " " + y(value);
+        started = true;
+        return command;
+      });
+      svg.appendChild(createSvgEl("path", {
+        d: commands.join(" "), class: "tg-equity-" + label, "vector-effect": "non-scaling-stroke",
+      }));
+    });
+
+    const cursor = createSvgEl("line", { x1: x(0), x2: x(0), y1: top, y2: 262, class: "tg-chart-cursor" });
+    svg.appendChild(cursor);
+    let active = 0;
+    function selectPoint(index) {
+      active = Math.max(0, Math.min(points.length - 1, index));
+      const point = points[active];
+      cursor.setAttribute("x1", String(x(active)));
+      cursor.setAttribute("x2", String(x(active)));
+      const items = [
+        fmtScalar(point.day_utc) + " UTC",
+        "基准净值 " + fmtScalar(point.baseline_equity_usd) + " USD",
+        "TailGuard 净值 " + fmtScalar(point.guard_equity_usd) + " USD",
+        "基准计划仓位 " + fmtScalar(point.baseline_planned_position_usd) + " USD",
+        "TailGuard 计划仓位 " + fmtScalar(point.guard_planned_position_usd) + " USD",
+        "累计超额 " + percent(point.excess_total_return),
+        "HWM " + (Object.hasOwn(HWM_STATUS, point.guard_state) ? HWM_STATUS[point.guard_state] : "—"),
+      ];
+      if (point.skip_reason) items.push("跳过原因 " + fmtScalar(point.skip_reason));
+      $("bt-point-detail").textContent = items.join(" · ");
+    }
+    points.forEach(function (_point, index) {
+      const hit = createSvgEl("rect", {
+        x: left + index * slot, y: top, width: slot, height: 243, class: "tg-chart-hit", "aria-hidden": "true",
+      });
+      hit.addEventListener("pointerenter", function () { selectPoint(index); });
+      hit.addEventListener("click", function () { selectPoint(index); });
+      svg.appendChild(hit);
+    });
+    state.chartKeyboard = function (event) {
+      let index;
+      if (event.key === "ArrowRight") index = active + 1;
+      else if (event.key === "ArrowLeft") index = active - 1;
+      else if (event.key === "Home") index = 0;
+      else if (event.key === "End") index = points.length - 1;
+      else return;
+      event.preventDefault();
+      selectPoint(index);
+    };
+    selectPoint(0);
+  }
+
+  function sharpeText(value) {
+    return value === null ? "不可定义" : fmtScalar(value);
+  }
+
+  function renderWalkResult(result) {
+    const metrics = result.metrics;
+    const counts = result.counts;
+    const rows = [
+      ["期末净值", fmtUsd(metrics.baseline.final_equity_usd), fmtUsd(metrics.guard.final_equity_usd)],
+      ["总收益率", percent(metrics.baseline.total_return), percent(metrics.guard.total_return)],
+      ["Sharpe", sharpeText(metrics.baseline.sharpe), sharpeText(metrics.guard.sharpe)],
+      ["全期最大回撤", percent(metrics.baseline.max_drawdown), percent(metrics.guard.max_drawdown)],
+    ];
+    rows.forEach(function (cells) {
+      const row = document.createElement("tr");
+      appendText(row, "th", cells[0]).setAttribute("scope", "row");
+      appendText(row, "td", cells[1], "tg-mono");
+      appendText(row, "td", cells[2], "tg-mono");
+      $("bt-metrics-body").appendChild(row);
+    });
+    const depth = result.baseline_depth_check;
+    appendValues($("bt-execution-summary"), [
+      ["超额收益率（TailGuard − 基准）", percent(metrics.excess_return)],
+      ["成交日 · 基准 / TailGuard", fmtScalar(counts.baseline_executed) + " / " + fmtScalar(counts.guard_executed)],
+      ["冷却日", fmtScalar(counts.cooldown_days)],
+      ["缺 K / 零量日", fmtScalar(counts.no_candle_days) + " / " + fmtScalar(counts.zero_volume_days)],
+      ["基准外推日（逐日严格 >20%）", fmtScalar(counts.baseline_extrapolated)],
+      ["基准成交金额 / 可用深度", fmtUsd(depth.executed_notional_usd) + " / " + fmtUsd(depth.available_depth_usd)],
+      ["基准聚合深度阈值（≥20%）", depthValue(depth)],
+      ["历史单边费率 / 来源", fmtBps(result.assumptions.fee_bps) + " / " + fmtScalar(result.assumptions.fee_source)],
+      ["往返点差 / 来源", fmtBps(result.assumptions.spread_bps) + " / " + fmtScalar(result.assumptions.spread_source)],
+    ]);
+    $("bt-hwm-note").textContent = "HWM 风险水位阈值 " + percent(result.assumptions.hwm_trigger) +
+      " · 冷却 " + fmtScalar(result.assumptions.cooldown_days) + " 个 UTC 日；日内开盘建仓、收盘结算，不含隔夜持仓风险。";
+    (Array.isArray(result.warnings) ? result.warnings : []).forEach(function (warning) {
+      appendText($("bt-warnings"), "li", fmtScalar(warning));
+    });
+    result.folds.forEach(function (fold) {
+      const check = fold.baseline_depth_check || {};
+      const row = document.createElement("tr");
+      [
+        fmtScalar(fold.fold_id), fmtScalar(fold.train_start), fmtScalar(fold.train_end), fmtScalar(fold.test_start),
+        fmtScalar(fold.test_end), fmtScalar(fold.n_test_days), fmtUsd(fold.baseline_close_equity_usd),
+        fmtUsd(fold.guard_close_equity_usd), percent(fold.baseline_return), percent(fold.guard_return),
+        percent(fold.excess_return), fmtUsd(check.executed_notional_usd), fmtUsd(check.available_depth_usd), depthValue(check),
+      ].forEach(function (value) { appendText(row, "td", value, "tg-mono"); });
+      $("bt-folds-body").appendChild(row);
+    });
+    renderWalkChart(result.points);
+    $("bt-source").textContent = sourceText(result.source);
+    $("bt-source").classList.toggle("tg-source-stale", result.source.stale === true);
+    $("bt-state-message").textContent = "回测完成 · " + result.points.length + " 个样本外 UTC 日。";
+    $("bt-results").classList.remove("hidden");
+    state.stale = Boolean(result.source.stale);
+    updateFooterDataState();
+  }
+
+  function makeComparisonSides() {
+    const mount = $("rwa-sides");
+    clearNode(mount);
+    state.comparisonSides = ["RWA 样例", "长尾样例"].map(function (label, index) {
+      const card = $("rwa-side-template").content.firstElementChild.cloneNode(true);
+      const part = function (name) { return card.querySelector('[data-side="' + name + '"]'); };
+      const side = { label: label, index: index, part: part, errors: {}, candidate: null, result: null };
+      ["search", "risk", "backtest"].forEach(function (channel) {
+        const prefix = "rwa-side-" + index + "-" + channel;
+        const alert = $("rwa-side-error-template").content.firstElementChild.cloneNode(true);
+        alert.id = prefix + "-error";
+        ["code", "msg", "retry"].forEach(function (kind) {
+          alert.querySelector('[data-error="' + kind + '"]').id = prefix + "-error-" + kind;
+        });
+        part("errors").appendChild(alert);
+        side.errors[channel] = prefix;
+      });
+      part("title").textContent = label;
+      part("status").textContent = "等待运行。";
+      part("scanner").addEventListener("click", function () { adoptComparison(side, "scanner-risk"); });
+      part("walk").addEventListener("click", function () { adoptComparison(side, "backtest"); });
+      mount.appendChild(card);
+      return side;
+    });
+  }
+
+  function setComparisonBusy(busy) {
+    $("rwa-submit").disabled = busy;
+    $("rwa-cancel").disabled = !busy;
+    $("rwa-form").setAttribute("aria-busy", String(busy));
+  }
+
+  function invalidateComparison(message) {
+    if (state.comparisonController) {
+      state.comparisonController.abort();
+      state.comparisonController = null;
+    }
+    state.comparisonSides.forEach(function (side) {
+      Object.values(side.errors).forEach(stopRetryCountdown);
+    });
+    setComparisonBusy(false);
+    hideError("rwa");
+    makeComparisonSides();
+    clearNode($("rwa-bars-svg"));
+    $("rwa-chart-state").textContent = "运行对照后显示各策略的后端最大回撤。";
+    $("rwa-state-message").textContent = typeof message === "string" ? message : "参数已更新，可以重新运行对照。";
+  }
+
+  function validCandidate(pool, token) {
+    return pool && token && typeof pool.pool_address === "string" && typeof token.mint === "string" &&
+      POOL_ID.test(pool.pool_address) && POOL_ID.test(token.mint);
+  }
+
+  function selectToken(pool, symbol) {
+    const sides = [pool.base, pool.quote];
+    return symbol
+      ? sides.find(function (token) { return token && typeof token.symbol === "string" && token.symbol.toUpperCase() === symbol.toUpperCase(); })
+      : sides.find(function (token) { return token && token.mint === pool.selected_mint; });
+  }
+
+  function listCandidates(data, symbol) {
+    if (!data || !Array.isArray(data.items) || !data.source) throw runError("UPSTREAM_BAD_DATA", 503);
+    return data.items.flatMap(function (pool) {
+      if (!pool) return [];
+      const token = selectToken(pool, symbol);
+      return validCandidate(pool, token) ? [{ pool: pool, token: token }] : [];
+    });
+  }
+
+  function reserveOrder(a, b) {
+    const reserve = function (entry) {
+      const value = numberForChart(entry.pool.reserve_usd);
+      return value === null ? -1 : value;
+    };
+    return reserve(b) - reserve(a);
+  }
+
+  function poolsForComparison(view, query, signal) {
+    const params = new URLSearchParams({ view: view, page: "1" });
+    if (query) params.set("query", query);
+    return apiFetchJson("/api/pools?" + params.toString(), { signal: signal });
+  }
+
+  function distinctCandidate(a, b) {
+    return a.pool.pool_address !== b.pool.pool_address && a.token.mint !== b.token.mint;
+  }
+
+  async function discoverComparison(symbols, signal) {
+    const found = await Promise.allSettled(symbols.map(async function (symbol) {
+      const data = await poolsForComparison("search", symbol, signal);
+      return {
+        candidates: listCandidates(data, symbol).sort(reserveOrder),
+        mode: data.source.mode,
+      };
+    }));
+    const good = found.map(function (entry) { return entry.status === "fulfilled"; });
+    let first = good[0] ? found[0].value.candidates[0] : null;
+    let second = good[1] ? found[1].value.candidates.find(function (item) {
+      return !first || distinctCandidate(first, item);
+    }) : null;
+    const live = found.some(function (entry) { return entry.status === "fulfilled" && entry.value.mode === "live"; });
+    if (good[0] && good[1] && live && (!first || !second)) {
+      const data = await poolsForComparison("top", null, signal);
+      const ordered = listCandidates(data).filter(function (item) {
+        const reserve = numberForChart(item.pool.reserve_usd);
+        return reserve !== null && reserve > 0;
+      }).sort(reserveOrder);
+      first = ordered[0];
+      second = first && ordered.slice().reverse().find(function (item) { return distinctCandidate(first, item); });
+      if (!second) return { kind: "empty", entries: [null, null] };
+      return { kind: "liquidity", entries: [first, second] };
+    }
+    return {
+      kind: "symbols",
+      entries: [first, second],
+      errors: found.map(function (entry) { return entry.status === "rejected" ? entry.reason : null; }),
+    };
+  }
+
+  function renderComparisonRisk(side, result) {
+    if (!result || !result.status || !result.hard_limits_usd || !result.source) throw runError("UPSTREAM_BAD_DATA", 503);
+    const caps = result.hard_limits_usd;
+    const binding = Array.isArray(result.binding_limits) && result.binding_limits.length
+      ? result.binding_limits.map(fmtScalar).join(" / ") : "—";
+    appendValues(side.part("risk"), [
+      ["风险状态", fmtScalar(result.status)],
+      ["风控深度代理", fmtUsd(result.depth_proxy_usd)],
+      ["建议仓位 / 安全上限", fmtUsd(result.recommended_usd) + " / " + fmtUsd(result.safe_max_usd)],
+      ["绑定上限", binding],
+      ["本金 / 组合 / 深度 / 成交量 / Kelly 硬帽", [caps.equity, caps.portfolio, caps.depth, caps.volume, caps.kelly].map(fmtUsd).join(" / ")],
+      ["风控来源", sourceText(result.source)],
+    ]);
+    if (result.status === "STALE_DATA" || result.source.stale) {
+      side.stale = true;
+      side.part("risk").classList.add("tg-source-stale");
+    }
+  }
+
+  function renderComparisonWalk(side, result) {
+    backtestResultReady(result);
+    const metrics = result.metrics;
+    const depth = result.baseline_depth_check;
+    side.result = result;
+    side.stale = Boolean(side.stale || result.source.stale);
+    appendValues(side.part("backtest"), [
+      ["基准 / TailGuard 期末净值", fmtUsd(metrics.baseline.final_equity_usd) + " / " + fmtUsd(metrics.guard.final_equity_usd)],
+      ["基准 / TailGuard 全期最大回撤", percent(metrics.baseline.max_drawdown) + " / " + percent(metrics.guard.max_drawdown)],
+      ["超额收益率", percent(metrics.excess_return)],
+      ["基准成交额 / 可用深度", fmtUsd(depth.executed_notional_usd) + " / " + fmtUsd(depth.available_depth_usd)],
+      ["基准聚合深度阈值（≥20%）", depthValue(depth)],
+      ["基准外推日（逐日严格 >20%）", fmtScalar(result.counts.baseline_extrapolated)],
+      ["回测来源", sourceText(result.source)],
+    ]);
+    if (result.source.stale) side.part("backtest").classList.add("tg-source-stale");
+  }
+
+  function renderComparisonBars() {
+    const svg = $("rwa-bars-svg");
+    clearNode(svg);
+    const groups = state.comparisonSides.flatMap(function (side) {
+      if (!side.result) return [];
+      const metrics = side.result.metrics;
+      return [[side.label, numberForChart(metrics.baseline.max_drawdown), numberForChart(metrics.guard.max_drawdown)]];
+    });
+    if (!groups.length) {
+      $("rwa-chart-state").textContent = "暂无可绘制回测。";
+      return;
+    }
+    $("rwa-chart-state").textContent = groups.length < 2
+      ? "仅显示已完成回测的一组。"
+      : "相同百分比刻度，柱值来自后端全期最大回撤。";
+    const x = 220;
+    const width = 430;
+    [0, 0.25, 0.5, 0.75, 1].forEach(function (tick) {
+      const tickX = x + tick * width;
+      svg.appendChild(createSvgEl("line", { x1: tickX, x2: tickX, y1: 20, y2: 151, class: "tg-graph-grid" }));
+      svgLabel(svg, tickX, 170, percent(tick), { "text-anchor": "middle" });
+    });
+    groups.forEach(function (group, index) {
+      const y = 20 + index * 65;
+      [[group[1], "基准", "base"], [group[2], "TailGuard", "guard"]].forEach(function (row, offset) {
+        if (row[0] === null) return;
+        const rowY = y + offset * 26;
+        svgLabel(svg, x - 12, rowY + 12, group[0] + " · " + row[1], { "text-anchor": "end" });
+        svg.appendChild(createSvgEl("rect", {
+          x: x, y: rowY, width: Math.min(row[0], 1) * width, height: 15, class: "tg-bar-" + row[2],
+        }));
+        svgLabel(svg, x + Math.min(row[0], 1) * width + 8, rowY + 12, percent(row[0]));
+      });
+    });
+  }
+
+  function adoptComparison(side, tab) {
+    if (!side.candidate || !side.input || !state.comparisonSides.includes(side)) return;
+    const target = readTarget(side.candidate.pool.pool_address, side.candidate.token.mint);
+    const input = side.input;
+    if (state.detailController) state.detailController.abort();
+    state.detailSeq += 1;
+    state.selectedPool = null;
+    hideError("detail");
+    [
+      "detail-pool-address", "detail-selected-mint", "detail-pair-mints", "detail-dex", "detail-price",
+      "detail-volume", "detail-reserve", "detail-fee", "detail-dispersion", "detail-age", "detail-flags",
+    ].forEach(function (id) { $(id).textContent = "—"; });
+    $("detail-stale-badge").textContent = "—";
+    $("detail-stale-badge").className = "tg-badge tg-badge-neutral";
+    ["detail-use-base", "detail-use-quote", "detail-goto-risk"].forEach(function (id) { $(id).disabled = true; });
+    renderPoolTable();
+    syncSelectedTargets(target.pool_address, target.selected_mint);
+    $("risk-capital").value = input.initial_capital_usd;
+    $("risk-proposed").value = input.proposed_usd;
+    $("risk-spread").value = input.spread_bps;
+    $("risk-fee-override").value = input.fee_bps;
+    $("bt-capital").value = input.initial_capital_usd;
+    state.datesCommitted.bt = true;
+    $("bt-start").value = input.start_date;
+    $("bt-end").value = input.end_date;
+    $("bt-train").value = String(input.train_bars);
+    $("bt-test").value = String(input.test_bars);
+    $("bt-spread").value = input.spread_bps;
+    $("bt-fee").value = input.fee_bps;
+    invalidateRiskState();
+    invalidateBacktest("已载入对照标的和参数。");
+    activateTab(tab);
+    $(tab === "backtest" ? "bt-submit" : "risk-proposed").focus();
+    loadPoolDetail(target.pool_address, target.selected_mint, false);
+  }
+
+  async function runComparisonSide(side, item, input, controller) {
+    const pool = item.pool;
+    const target = readTarget(pool.pool_address, item.token.mint);
+    side.candidate = item;
+    side.input = input;
+    side.stale = Boolean(pool.source && pool.source.stale);
+    side.part("status").textContent = "正在计算风控和回测…";
+    appendValues(side.part("identity"), [
+      ["所选符号", fmtScalar(item.token.symbol)],
+      ["Pool Address", target.pool_address],
+      ["Selected Mint", target.selected_mint],
+      ["Base / Quote Mint", fmtScalar(pool.base && pool.base.mint) + " / " + fmtScalar(pool.quote && pool.quote.mint)],
+      ["24h 成交量", fmtUsd(pool.volume_24h_usd)],
+      ["池子总储备", fmtUsd(pool.reserve_usd)],
+      ["扫描来源", sourceText(pool.source)],
+    ]);
+    side.part("actions").classList.remove("hidden");
+    const quotePayload = Object.assign({}, target, {
+      capital_usd: input.initial_capital_usd, proposed_usd: input.proposed_usd,
+      spread_bps: input.spread_bps, fee_bps_override: input.fee_bps,
+    });
+    const { proposed_usd: _proposed, ...walkParams } = input;
+    const checks = [
+      ["risk", QUOTE_PATH, quotePayload, renderComparisonRisk],
+      ["backtest", WALK_PATH, Object.assign({}, target, walkParams), renderComparisonWalk],
+    ];
+    const completed = await Promise.all(checks.map(async function (check) {
+      try {
+        const result = await postMarketData(check[1], check[2], controller.signal);
+        if (state.comparisonController !== controller) return false;
+        check[3](side, result);
+        renderComparisonBars();
+        return true;
+      } catch (err) {
+        if (state.comparisonController === controller && (!err || err.name !== "AbortError")) {
+          showRunError(side.errors[check[0]], err);
+        }
+        return false;
+      }
+    }));
+    if (state.comparisonController === controller) {
+      const finished = completed.filter(Boolean).length;
+      side.part("status").textContent = (side.stale ? "STALE · " : "") +
+        (finished === 2 ? "风控与回测已完成。" : finished === 1 ? "部分结果可用。" : "本组未取得可用结果，可重新运行。");
+      side.part("status").classList.toggle("tg-source-stale", side.stale);
+    }
+  }
+
+  async function runComparison() {
+    if (state.comparisonController) return;
+    invalidateComparison("正在查找对照池…");
+    let input;
+    try {
+      const proposed = moneyInput("rwa-proposed", 0, 1e9, false);
+      const params = readWalkParams("rwa");
+      if (Number(proposed) > Number(params.initial_capital_usd)) throw runError("VALIDATION_ERROR", 422);
+      input = Object.freeze(Object.assign(params, { proposed_usd: proposed }));
+    } catch (err) {
+      $("rwa-state-message").textContent = "等待有效参数。";
+      showRunError("rwa", err);
+      return;
+    }
+    const symbols = [$("rwa-asset").value, $("rwa-tail").value];
+    const controller = new AbortController();
+    state.comparisonController = controller;
+    state.datesCommitted.rwa = true;
+    setComparisonBusy(true);
+    try {
+      const result = await discoverComparison(symbols, controller.signal);
+      if (state.comparisonController !== controller) return;
+      const liquidityOnly = result.kind !== "symbols";
+      $("rwa-state-message").textContent = result.kind === "empty"
+        ? "流动性对照 · 不足两个不同标的，可重试或更换样例。"
+        : liquidityOnly
+          ? "流动性对照 · 样例未齐，改按池子储备比较。"
+          : "符号样例对照 · 两组使用相同本金、拟单、UTC 区间、训练参数与成本。";
+      await Promise.all(state.comparisonSides.map(async function (side, index) {
+        side.label = liquidityOnly ? (index === 0 ? "较高储备候选" : "较低储备候选") : side.label;
+        side.part("title").textContent = side.label;
+        const entry = result.entries[index];
+        if (!entry) {
+          const lookupError = result.errors && result.errors[index];
+          side.part("status").textContent = lookupError
+            ? "查询失败，可重新运行。" : "未找到可用的独立标的。可更换样例并重试。";
+          if (lookupError) showRunError(side.errors.search, lookupError);
+          return;
+        }
+        await runComparisonSide(side, entry, input, controller);
+      }));
+      if (state.comparisonController === controller) {
+        renderComparisonBars();
+        state.stale = state.comparisonSides.some(function (side) { return side.stale; });
+        updateFooterDataState();
+      }
+    } catch (err) {
+      if (state.comparisonController !== controller || err && err.name === "AbortError") return;
+      $("rwa-state-message").textContent = "当前无法取得流动性对照候选，可手动重试。";
+      showRunError("rwa", err);
+      state.comparisonSides.forEach(function (side) { side.part("status").textContent = "暂无可用候选。"; });
+      renderComparisonBars();
+    } finally {
+      if (state.comparisonController === controller) {
+        state.comparisonController = null;
+        setComparisonBusy(false);
+      }
+    }
+  }
+
   // ---------------- Wire Events ----------------
   function init() {
     setupTabs();
+    setRunDates("bt");
+    setRunDates("rwa");
+    makeComparisonSides();
+    $("bt-form").addEventListener("submit", function (ev) { ev.preventDefault(); runBacktest(); });
+    $("bt-form").addEventListener("input", function () { invalidateBacktest(); });
+    $("bt-cancel").addEventListener("click", function () { invalidateBacktest("已取消回测。"); });
+    $("bt-reset").addEventListener("click", resetWalk);
+    $("bt-inherit").addEventListener("click", inheritScanTarget);
+    $("bt-equity-svg").addEventListener("keydown", function (ev) {
+      if (state.chartKeyboard) state.chartKeyboard(ev);
+    });
+    $("rwa-form").addEventListener("submit", function (ev) { ev.preventDefault(); runComparison(); });
+    $("rwa-form").addEventListener("input", function () { invalidateComparison(); });
+    $("rwa-cancel").addEventListener("click", function () { invalidateComparison("已取消对照。"); });
 
     $("scan-form").addEventListener("submit", function (ev) {
       ev.preventDefault();

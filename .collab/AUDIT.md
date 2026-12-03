@@ -4,6 +4,40 @@
 
 ## Latest Verdict
 
+**PASS · LT-09 · 2026-12-03**
+
+**Blocker 0 / Major 0 / Minor 0。** Codex 内部独立审计角色完成。Agent HUD 未监听，本项未由外部 DeepSeek Harness 执行。复验使用冻结源码、`.venv` 离线 TestClient 和 Node 内存 DOM，真实浏览器由 Trae 独立验真。
+
+冻结工作树（非提交）基于 `406df2551511a53e7b0dff94a0bdbf8c5a2974f3`。SHA256 如下。
+
+- `src/web/index.html` `89A8EC843273A9FDFBA6258361D9E68AB8CA9E0F947E09C8D2DB1C9289EC3A1B`
+- `src/web/styles.css` `1B5389B682B9AE91931D783A300EEDD10DA17393BFC6EE4A4435AC10180C527C`
+- `src/web/app.js` `D3678F3E6F8167444B32F9FACD214561ECE10366D9E6B52BD150DFC98B8B34C1`
+- `tests/test_web.py` `0A58EDAEEDA685E9F971378A7BEB4C9636D1455171F9BB77F3A213C662FD2708`
+- `.collab/SPEC.md` `B9DD213565EE59A867F3509EEA2CEC95D2F18225DCE2DFA9F7D09CD20A346512`（未改）
+- `src/api/app.py` `24794E81417E132F4EAF7C7B3043A12A2F1803DD1D72EF565B194DE19A91F028`（未改）
+
+项目 `.venv` 全量离线 **112/112**，耗时 7.98 秒，保留 1 条既有 Starlette 弃用提示。`node --check src/web/app.js`、内存 DOM 复验和 `git diff --check` 通过。全程未读真实 `.env`、未使用真实凭据或外网、未操作浏览器、未提交。
+
+### LT-09 四项红线复核
+
+| 红线 | 证据 |
+|---|---|
+| 密钥与 DOM 安全 | 冻结四文件和 9 个可达提交、81 个唯一 blob 完成定向扫描，未见已跟踪敏感文件或未解释候选。网页只向本站 API 发请求。Node 注入被动 HTML 标记后，warning 与池符号只产生文本，错误消息映射为固定文案。 |
+| 因果与前端公式 | OpenAPI 仍仅 5 个 `/api/*` 路径。回测只提交 `initial_capital_usd`，别名返回 422。图表、HWM 状态、聚合回撤、冷却天数及严格外推计数均直接读后端字段，页面只做视觉坐标和格式转换。Tab3 同参调用两个不同池的后端接口并展示其直接返回值。 |
+| 有限数与边界 | 四个真实 fixture 池同参均为 200，每池 123 个 UTC 日点、7 折。DIRTY 第 6 折的训练起止日期同时为 `null`。日/折结果、Sharpe `null`、缺 K 与 HWM 分类按字段渲染。404、422、503 使用固定错误信封，Retry-After 仅提示手动重试。 |
+| 可见署名 | 页签、图表、状态、动态对照卡和错误模板保留 `Data by Coingecko API`，链上数据区域同时保留 GeckoTerminal 署名。fixture 显示“模拟数据”，live 样例缺失时回退为按储备对照，不把备选显示成 RWA 样例。真实浏览器可见性由 Trae 独立验真。 |
+
+### LT-09 缺陷关闭与复验
+
+| 级别 | 缺陷与确认 | 状态 |
+|---|---|---|
+| Major | 初版健康请求晚返回 `fixture` 时会重写 Tab2/Tab3 的日期默认值，旧运行仍可写回，造成表单日期与结果不符。最终版锁定两页已提交或从对照继承的日期。内存 DOM 复验覆盖两页各自在运行中和成功后收到健康响应，共 4/4，Tab2 重置仍返回 fixture 默认区间。另验证旧 503 乱序返回不覆盖新结果。 | 已修复 |
+
+另复验 live 流动性双侧同参、四柱、STALE 与从对照卡转入回测台时的 pool/mint 和参数继承。无开放问题。
+
+## History — LT-08（保留）
+
 **PASS · LT-08 · 2026-12-03**
 
 **单页前端 + 冻结 API 契约通过；开放计数：Blocker 0 / Major 0 / Minor 0。**
