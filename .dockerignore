@@ -1,0 +1,12 @@
+.env
+.env.*
+!.env.example
+.git
+.venv
+.collab
+tests
+__pycache__
+*.pyc
+.pytest_cache
+*.bundle
+*.log

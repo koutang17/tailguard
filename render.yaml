@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: tailguard
+    runtime: docker
+    plan: free
+    healthCheckPath: /api/health
+    envVars:
+      - key: DATA_MODE
+        value: live
+      - key: COINGECKO_API_KEY
+        sync: false
