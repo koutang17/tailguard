@@ -11,10 +11,12 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY src/ ./src/
 COPY fixtures/ ./fixtures/
+COPY start.sh ./start.sh
+RUN chmod +x ./start.sh
 
 RUN useradd --create-home --shell /usr/sbin/nologin appuser \
     && chown -R appuser:appuser /app
 USER appuser
 
 EXPOSE 8000
-CMD ["sh", "-c", "uvicorn src.api.asgi:app --host 0.0.0.0 --port ${PORT:-8000}"]
+CMD ["./start.sh"]

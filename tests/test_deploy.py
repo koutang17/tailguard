@@ -18,6 +18,7 @@ DEPLOY_FILES = (
     ".dockerignore",
     "render.yaml",
     "Procfile",
+    "start.sh",
 )
 RUNTIME_REQUIREMENTS = [
     "fastapi>=0.115,<1.0",
@@ -112,8 +113,10 @@ def test_dockerfile_runs_non_root_and_honours_port() -> None:
     assert "FROM python:3.12-slim" in text
     assert "DATA_MODE=fixture" in text
     assert re.search(r"^USER\s+appuser\s*$", text, re.MULTILINE)
-    assert "${PORT:-8000}" in text
-    assert "uvicorn src.api.asgi:app" in text
+    assert 'CMD ["./start.sh"]' in text
+    entrypoint = _read("start.sh")
+    assert "${PORT:-8000}" in entrypoint
+    assert "uvicorn src.api.asgi:app" in entrypoint
 
 
 def test_render_blueprint_keeps_api_key_out_of_source() -> None:
