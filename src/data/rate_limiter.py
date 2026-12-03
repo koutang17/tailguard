@@ -1,9 +1,11 @@
-"""Client-side token-bucket rate limiter, concurrency guard, and Retry-After parser."""
+"""Client-side burst and rolling-window rate limits, concurrency, and Retry-After."""
 
 from __future__ import annotations
 
 import asyncio
+import math
 import time
+from collections import deque
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -14,6 +16,7 @@ from src.data.validators import ensure_utc_datetime
 
 MonotonicClock = Callable[[], float]
 AsyncSleep = Callable[[float], Awaitable[None]]
+_WINDOW_S = 60.0
 
 
 def parse_retry_after_seconds(
@@ -68,12 +71,13 @@ class AsyncRateLimiter:
         self.requests_per_minute = requests_per_minute
         self.burst_size = burst_size
         self.max_concurrency = max_concurrency
-        self._refill_rate_per_s: float = requests_per_minute / 60.0
+        self._refill_rate_per_s: float = requests_per_minute / _WINDOW_S
         self._capacity: float = float(burst_size)
         self._tokens: float = float(burst_size)
         self._monotonic = monotonic_fn
         self._sleep = sleep_fn
         self._last_refill_s: float = self._monotonic()
+        self._recent_starts: deque[float] = deque()
 
         self._semaphore = asyncio.Semaphore(max_concurrency)
         self._bucket_lock = asyncio.Lock()
@@ -95,18 +99,23 @@ class AsyncRateLimiter:
             async with self._bucket_lock:
                 now_s = self._monotonic()
                 self._refill_locked(now_s)
-                if self._tokens >= 1.0:
+                while self._recent_starts and now_s - self._recent_starts[0] >= _WINDOW_S:
+                    self._recent_starts.popleft()
+                window_full = len(self._recent_starts) >= self.requests_per_minute
+                if self._tokens >= 1.0 and not window_full:
                     self._tokens -= 1.0
+                    self._recent_starts.append(now_s)
                     self.total_acquired += 1
                     return
-                needed = 1.0 - self._tokens
-                wait_s = needed / self._refill_rate_per_s
+                token_wait = max(0.0, 1.0 - self._tokens) / self._refill_rate_per_s
+                window_wait = _WINDOW_S - (now_s - self._recent_starts[0]) if window_full else 0.0
+                wait_s = max(token_wait, window_wait, math.ulp(now_s))
             self.sleep_History_s.append(wait_s)
             await self._sleep(wait_s)
 
     @asynccontextmanager
     async def slot(self) -> AsyncIterator[None]:
-        """Acquire both a concurrency slot (<= 2) and one token-bucket request credit."""
+        """Acquire a concurrency slot and permission to start one upstream attempt."""
         async with self._semaphore:
             self._active_count += 1
             if self._active_count > self.max_observed_concurrency:

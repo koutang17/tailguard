@@ -92,6 +92,15 @@ class ModeIsolatedCache:
     def _now_utc(self) -> datetime:
         return ensure_utc_datetime(self._clock_fn())
 
+    def _finish_fetch(self, key: CacheKey, task: asyncio.Task[tuple[Any, datetime]]) -> None:
+        # Runs on the owning event loop, with no suspension between check and removal.
+        if self._inflight.get(key) is task:
+            self._inflight.pop(key)
+        if not task.cancelled():
+            # No waiter may remain after cancellation. Retrieve any exception
+            # here to prevent an unhandled task error while preserving awaiters' results.
+            task.exception()
+
     def namespace_size(self, mode: DataMode) -> int:
         return len(self._namespaces[mode])
 
@@ -174,6 +183,11 @@ class ModeIsolatedCache:
                     )
 
             task = self._inflight.get(key)
+            if task is not None and task.done():
+                # A caller can arrive after task completion but before its
+                # callback runs. Only a pending fetch should be shared.
+                self._finish_fetch(key, task)
+                task = None
             if task is None:
                 leader = True
 
@@ -190,6 +204,7 @@ class ModeIsolatedCache:
 
                 task = asyncio.create_task(_run())
                 self._inflight[key] = task
+                task.add_done_callback(lambda done: self._finish_fetch(key, done))
 
         try:
             value, fetched_ts = await asyncio.shield(task)
@@ -215,8 +230,3 @@ class ModeIsolatedCache:
                             age_s=age_s,
                         )
             raise
-        finally:
-            if leader:
-                async with self._lock:
-                    if self._inflight.get(key) is task:
-                        self._inflight.pop(key, None)
