@@ -2,7 +2,7 @@
 
 TailGuard helps traders size hypothetical orders in Solana long-tail DEX pools and compare them with pools for tokenized stocks such as SPYx or NVDAx. Full exposure can incur substantial price impact, and naïve Kelly sizing can overstate the edge by ignoring trading costs. TailGuard estimates round-trip costs before applying Quarter Kelly, then tests the resulting exposure rule against a full-exposure baseline.
 
-[GitHub](https://github.com/koutang17/tailguard) · **Live Demo: Deployment in progress** · [Architecture and protocol](.collab/SPEC.md) · [External audit](.collab/AUDIT.md) · [Judging matrix](docs/JUDGING_MATRIX.md)
+[GitHub](https://github.com/koutang17/tailguard) · **[Live Demo](https://tailguard-production.up.railway.app)** · [Architecture and protocol](.collab/SPEC.md) · [External audit](.collab/AUDIT.md) · [Judging matrix](docs/JUDGING_MATRIX.md)
 
 Built for the Trading & Financial Markets track of the Long Tail CoinGecko API Hackathon on Solana.
 
