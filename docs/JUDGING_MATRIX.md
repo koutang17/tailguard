@@ -1,6 +1,6 @@
 # TailGuard judging matrix
 
-[GitHub](https://github.com/koutang17/tailguard) · [Quick start](../README.md#run-locally) · [Architecture and protocol](../.collab/SPEC.md) · [External audit](../.collab/AUDIT.md) · **Live Demo: Deployment in progress**
+[GitHub](https://github.com/koutang17/tailguard) · [Quick start](../README.md#run-locally) · [Architecture and protocol](../.collab/SPEC.md) · [External audit](../.collab/AUDIT.md) · **[Live Demo](https://tailguard-production.up.railway.app)**
 
 | What to judge | What to check | Code and reproducible evidence |
 | --- | --- | --- |
